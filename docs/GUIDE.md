@@ -801,6 +801,12 @@ With its **Source** option set to **Linear**, the widget does the same for the L
 done. Enter a personal API key in **Settings › General › Linear**; one that can only read is enough. More in
 [LINEAR.md](LINEAR.md).
 
+With its **Source** option set to **Todoist**, the widget shows your open Todoist tasks (**Inbox**, **Due today**,
+**Planned** or **All tasks**) via Todoist API v1. Enter your personal API token in **Settings › Connections › Todoist**.
+It is read-only by default; turn on **Complete tasks from the phone** to tick tasks done, and **Open Todoist on the PC**
+to add a header button that opens Todoist Inbox on the computer and let taps open a task for editing. More in
+[TODOIST.md](TODOIST.md).
+
 With its **Source** option set to **GitHub**, the widget shows the task lists (`- [ ]`) of your open GitHub issues that carry a
 label (`phonebox` unless you change it) in the repositories you list. Swipe its title bar, or tap ‹ and ›, for the next
 issue; tap the title to choose one. The agent reads them with `gh` every 3 minutes, only while such a widget is on an

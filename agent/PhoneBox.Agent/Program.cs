@@ -247,6 +247,7 @@ AddMonitor<GitHubTaskLists>(builder.Services);
 AddMonitor<GiteaMonitor>(builder.Services);
 AddMonitor<JiraMonitor>(builder.Services);
 AddMonitor<LinearMonitor>(builder.Services);
+AddMonitor<TodoistMonitor>(builder.Services);
 AddMonitor<MailMonitor>(builder.Services);
 AddMonitor<ComputerTime>(builder.Services);
 builder.Services.AddSingleton<SteamLibrary>();
@@ -1430,6 +1431,19 @@ app.MapGet("/api/linear", (string? widget, HttpRequest req, LinearMonitor linear
 });
 app.MapPost("/api/linear/open", (string? widget, string? key, string? list, HttpRequest req, LinearMonitor linear) =>
     linear.Open(req.Headers["X-PhoneBox-Device"].ToString(), widget, key, list) ? Results.Ok(new { ok = true }) : Results.BadRequest(new { ok = false }));
+// Task board with Todoist as its source: cached tasks (optional refresh), opt-in completion by opaque handle, and opt-in open on PC
+app.MapGet("/api/todoist", async (string? widget, bool? refresh, HttpRequest req, TodoistMonitor todoist, HttpResponse res, CancellationToken ct) =>
+{
+    res.Headers.CacheControl = "no-store";
+    return await todoist.BoardAsync(req.Headers["X-PhoneBox-Device"].ToString(), widget, BrowserPanel.ForceAllowed(req.HttpContext, refresh), ct) is { } board
+        ? Results.Json(board) : Results.NotFound();
+});
+app.MapPost("/api/todoist/complete", (string? widget, Guid task, string? list, HttpRequest req, TodoistMonitor todoist, CancellationToken ct) =>
+    todoist.CompleteAsync(req.Headers["X-PhoneBox-Device"].ToString(), widget, task, list, ct));
+app.MapPost("/api/todoist/open", (string? widget, Guid? task, string? list, HttpRequest req, TodoistMonitor todoist) =>
+    todoist.Open(req.Headers["X-PhoneBox-Device"].ToString(), widget, task, list) ? Results.Ok(new { ok = true }) : Results.BadRequest(new { ok = false }));
+app.MapPost("/api/todoist/test", async (TodoistConfig? body, TodoistMonitor todoist, CancellationToken ct) =>
+    Results.Json(await todoist.TestAsync(body, ct)));
 // Gitea: the cached pull requests only (a phone request never calls Gitea). The address and the token stay on the computer.
 app.MapGet("/api/gitea", (GiteaMonitor gitea, ConfigStore cfg, HttpResponse res) =>
 {

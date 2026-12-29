@@ -274,6 +274,7 @@ Musl Linux (such as Alpine) has no release build. See the [full compatibility ta
 | [Task board (Microsoft To Do)](docs/MICROSOFT-TODO.md) | Microsoft To Do tasks by due date, with optional task completion |
 | [Task board (Jira)](docs/JIRA.md) | The Jira Cloud issues assigned to you that are not done, by due date, read-only |
 | [Task board (Linear)](docs/LINEAR.md) | The Linear issues assigned to you that are not done, by due date, read-only |
+| [Task board (Todoist)](docs/TODOIST.md) | Your open Todoist tasks by due date, with optional completion and open on the PC |
 | [WorkBuddy](docs/WORKBUDDY.md) | How far each WorkBuddy chat's task list has got and what its last turn changed, read from its own files |
 | [Watch-style notifications](docs/WATCH-NOTIFICATIONS.md) | A full-screen page that shows a notification the way a smartwatch does |
 | [Pet characters](docs/PET-CHARACTERS.md) | Drawing your own character for the Pet widget from PNG frames |

@@ -94,7 +94,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .tone-row .btn:disabled { opacity: .55; }
 .ha-row { padding: 8px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.08)); }
 .ha-row input[type=text] { min-width: 0; }
-.klipper-printer input[type=password], .octoprint-printer input[type=password], .truenas-server input[type=password], .cam-onvif input[type=password], #jellyfinKey, #jiraToken, #linearKey { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none; }
+.klipper-printer input[type=password], .octoprint-printer input[type=password], .truenas-server input[type=password], .cam-onvif input[type=password], #jellyfinKey, #jiraToken, #linearKey, #todoistToken { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; outline: none; }
 #mqttSubs input[aria-invalid="true"] { border-color: var(--danger); }
 
 /* switch */
@@ -1259,6 +1259,15 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
         <p class="hint" style="margin:0 0 12px" data-i18n="s.linear.hint">Read-only: every 5 minutes the agent reads the issues that are assigned to you and not done, only while a Task board widget with Linear as its source is on an enabled page, and never changes anything in Linear. Enter a personal API key; one that can only read is enough. The key is write-only: it goes only to Linear, never to the phone or the log. Step by step: docs/LINEAR.md.</p>
         <div class="field" style="max-width:420px"><label for="linearKey" data-i18n="s.trello.key">API key</label><input id="linearKey" type="password" autocomplete="new-password" spellcheck="false">
           <button class="btn sm" id="linearKeyRemove" data-i18n="s.trello.removeKey" hidden>Remove the saved key</button></div>
+      </div>
+
+      <div class="card" data-status="todoist.enabled" data-area="connections">
+        <h3>Todoist</h3>
+        <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="todoist.enabled" aria-labelledby="todoistEnabledLabel"><span></span></label> <span id="todoistEnabledLabel" data-i18n="s.todoist.enable">Connect Todoist (for the Task board widget)</span></div>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.todoist.hint">Read-only by default: every 2 minutes the agent reads your open tasks via Todoist API v1, only while a Task board widget with Todoist as its source is on an enabled page. Completing tasks or opening Todoist on the PC is off by default on each widget. Enter your personal API token from Todoist Settings › Integrations › Developer. The token is write-only: it goes only to Todoist, never to the phone or the log. Step by step: docs/TODOIST.md.</p>
+        <div class="field" style="max-width:420px"><label for="todoistToken" data-i18n="s.trello.token">Token</label><input id="todoistToken" type="password" autocomplete="new-password" spellcheck="false">
+          <button class="btn sm" id="todoistTokenRemove" data-i18n="s.trello.removeToken" hidden>Remove the saved token</button></div>
+        <div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="todoistTest" data-i18n="s.test">Test</button><span class="hint" id="todoistState" role="status"></span></div>
       </div>
 
       <div class="card" data-status="gitea.enabled" data-area="connections">
@@ -2454,6 +2463,7 @@ for (const { id, label } of window.PhoneBoxThemes.slice(1)) {
 <script src="../panel/locale-zz-battery-gauge.js"></script>
 <script src="../panel/locale-zz-jira.js"></script>
 <script src="../panel/locale-zz-linear.js"></script>
+<script src="../panel/locale-zz-todoist.js"></script>
 <script src="../panel/locale-zz-steelseries.js"></script>
 <script src="../panel/locale-zz-stock-rotation.js"></script>
 <script src="../panel/locale-zz-stock-source.js"></script>
@@ -6863,6 +6873,47 @@ $('linearKey').oninput = () => {
   changed();
 };
 $('linearKeyRemove').onclick = () => { markRemoving(cfg.linear); cfg.linear.apiKey = ''; $('linearKey').value = ''; renderLinear(); changed(); };
+// Todoist: the personal API token is write-only ("tokenSet" instead)
+let todoistTestSeq = 0;
+function renderTodoist() {
+  const saved = !!cfg.todoist.tokenSet && cfg.todoist.token !== '';
+  if (cfg.todoist.token === '') markRemoving(cfg.todoist); // also from Apply JSON without "tokenSet"
+  $('todoistToken').value = typeof cfg.todoist.token === 'string' ? cfg.todoist.token : '';
+  $('todoistToken').placeholder = saved ? '••••••••' : '';
+  $('todoistTokenRemove').hidden = !saved;
+}
+$('todoistToken').oninput = () => {
+  if ($('todoistToken').value) cfg.todoist.token = $('todoistToken').value;
+  else if (cfg.todoist.removing) cfg.todoist.token = '';
+  else delete cfg.todoist.token;
+  $('todoistState').textContent = '';
+  changed();
+};
+$('todoistTokenRemove').onclick = () => { markRemoving(cfg.todoist); cfg.todoist.token = ''; $('todoistToken').value = ''; $('todoistState').textContent = ''; renderTodoist(); changed(); };
+$('todoistTest').onclick = async () => {
+  const seq = ++todoistTestSeq, form = cfg, state = $('todoistState'), btn = $('todoistTest');
+  state.textContent = t('panel.connecting');
+  btn.disabled = true;
+  const sent = typeof cfg.todoist.token === 'string' ? { token: cfg.todoist.token } : {};
+  let r;
+  try {
+    r = await (await fetch('/api/todoist/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(sent) })).json();
+  } catch (_) { r = { ok: false, errorKind: 'failed' }; }
+  if (seq !== todoistTestSeq) return;
+  btn.disabled = false;
+  if (form !== cfg) { state.textContent = ''; return; }
+  if (r.ok) {
+    state.textContent = t('s.todoist.testOk', { tasks: r.tasks ?? 0, inbox: r.inbox ?? 0, projects: r.projects ?? 0 });
+  } else if (r.errorKind === 'setup') {
+    state.textContent = t('w.todoist.setup');
+  } else if (r.errorKind === 'refused') {
+    state.textContent = t('w.todoist.refused');
+  } else if (r.errorKind === 'rateLimit') {
+    state.textContent = t('s.todoist.testLimit');
+  } else {
+    state.textContent = t('w.todoist.failed') + (r.statusCode ? ` (HTTP ${r.statusCode})` : '');
+  }
+};
 // Remove was pressed for this section's saved secret: kept on the object but never saved (not enumerable), and gone with
 // it when the settings are loaded again. A redraw that shows Remove again (typing a new key, then something else
 // redrawing the form) must not turn an emptied field back into "keep the stored one".
@@ -10677,6 +10728,7 @@ function bindForm() {
   renderGitea();
   renderJira();
   renderLinear();
+  renderTodoist();
   renderOllamaKey();
   renderBasaltKey();
   renderZaiKey();
@@ -11240,6 +11292,7 @@ function fillDefaults() {
   cfg.gitea ??= { enabled: false };
   cfg.jira ??= { enabled: false };
   cfg.linear ??= { enabled: false };
+  cfg.todoist ??= { enabled: false };
   cfg.jira.scoped ??= true;
   cfg.ollama ??= {};
   cfg.basalt ??= { url: '', refreshSeconds: 30 };

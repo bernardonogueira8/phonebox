@@ -201,6 +201,10 @@
   // a personal API key (write-only; it never reaches the phone). The issues are read only while a Task board widget with
   // Linear as its source is on an enabled page, every 5 minutes, with one fixed query.
   "linear": { "enabled": false },
+  // Todoist as a source of the Task board widget (off by default; Settings › General › Todoist, see docs/TODOIST.md).
+  // "token" is a personal API token (write-only; it never reaches the phone). Tasks are read only while a Task board
+  // widget with Todoist as its source is on an enabled page.
+  "todoist": { "enabled": false },
   // Mail (off by default; Settings › General › Mail, see docs/MAIL.md). Each account: "name", "host", "port" (993, or 143
   // with "startTls"), "username", "password" (write-only; an app password for Gmail) and "folders" (comma-separated,
   // INBOX when empty). Only unread counts are read, with STATUS, every "everySec" (at least 60) seconds while a Mail

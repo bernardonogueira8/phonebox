@@ -264,6 +264,10 @@ public static class Lan
         || path == "/api/jira" || path == "/api/jira/open"
         // the same two for a Task board with Linear as its source (never the key or an issue's address)
         || path == "/api/linear" || path == "/api/linear/open"
+        // the Task board widget with Todoist as its source: task titles, project names, due dates and priority for a widget
+        // of this phone (never the API token, Todoist IDs, descriptions or URLs), plus opt-in completion by opaque per-session
+        // handle and opt-in opening of Todoist or a displayed task on the PC
+        || path == "/api/todoist" || path == "/api/todoist/complete" || path == "/api/todoist/open"
         // the Gitea widget: the pull requests' repository, number, title, author and CI state (read-only; never the address
         // or the token)
         || path == "/api/gitea"

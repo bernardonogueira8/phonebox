@@ -3120,9 +3120,10 @@ body[data-theme="white"] .gs-star { color: #8a5a00; }
 .tb-list::-webkit-scrollbar { display: none; }
 .tb-row { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; font: inherit; font-size: 13px; color: inherit; text-align: start; background: none; border: 0; padding: 0; }
 button.tb-row { cursor: pointer; }
+.tb-row-btn { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font: inherit; color: inherit; text-align: start; background: none; border: 0; padding: 0; cursor: pointer; }
 .w-trello .tb-title { overflow: visible; }
 .tb-heading { overflow: hidden; text-overflow: ellipsis; }
-.tb-refresh { min-width: 28px; margin-inline-end: 0; }
+.tb-refresh, .tb-open-app { min-width: 28px; margin-inline-end: 0; }
 .tb-check { flex: none; width: 24px; height: 24px; margin: 2px 0; cursor: pointer; accent-color: currentColor; }
 .tb-check:disabled { opacity: .5; cursor: wait; }
 .tb-labels { flex: none; display: flex; flex-direction: column; gap: 2px; width: 4px; align-self: stretch; justify-content: center; }
@@ -3136,6 +3137,96 @@ button.tb-row { cursor: pointer; }
 .tb-done .tb-name { text-decoration: line-through; color: var(--muted); }
 .w-trello.tb-alert .w-sub { color: var(--err); font-weight: 600; }
 @container (max-height: 110px) { .w-trello .tb-where { display: none; } .w-trello .tb-list { gap: 3px; } }
+/* Task board with Todoist as its source: tactile cards, priority check-rings and clean PC open action */
+.w-trello.td { padding: 10px 12px 11px; gap: 8px; }
+.w-trello.td .td-title { align-items: center; gap: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.w-trello.td .tb-heading { font-size: 13.5px; font-weight: 700; letter-spacing: -.01em; color: var(--text); text-transform: none; }
+.w-trello.td .w-sub { flex: none; margin-inline-start: 0; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--muted); }
+.w-trello.td .w-sub:empty { display: none; }
+.w-trello.td.tb-alert .w-sub { background: rgba(239, 68, 68, .16); color: var(--err); }
+.td-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 5px; flex: none; }
+.td-open-btn, .td-icon-btn { width: 28px; height: 28px; min-width: 28px; padding: 0; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .06); border: 1px solid var(--line); color: var(--muted); transition: background .15s ease, color .15s ease, border-color .15s ease, transform .1s ease; }
+.td-open-btn:hover, .td-icon-btn:hover { background: var(--card-hi); color: var(--text); }
+.td-open-btn:active, .td-icon-btn:active { transform: scale(.94); }
+.td-open-btn:focus-visible, .td-icon-btn:focus-visible, .td-done-btn:focus-visible, .td-content-btn:focus-visible, button.td-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.td-open-btn.pb-focus-visible, .td-icon-btn.pb-focus-visible, .td-done-btn.pb-focus-visible, .td-content-btn.pb-focus-visible, button.td-row.pb-focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.td-list { gap: 6px; padding-top: 2px; }
+.td-row { padding: 7px 10px; gap: 10px; min-height: 44px; border-radius: 10px; background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .065); transition: background .15s ease, border-color .15s ease, opacity .2s ease, transform .15s ease; }
+.td-row:hover { background: rgba(255, 255, 255, .07); border-color: rgba(255, 255, 255, .11); }
+button.td-row:active { transform: scale(.99); }
+.td-row.td-completing { opacity: .48; }
+.td-row.td-completing .tb-name { text-decoration: line-through; color: var(--muted); }
+.td-done-btn { flex: none; width: 32px; height: 32px; margin: -4px -2px -4px -4px; padding: 0; border: 0; border-radius: 999px; background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--dim); transition: transform .12s ease; }
+.td-done-btn:active { transform: scale(.88); }
+.td-done-btn:disabled { opacity: 1; cursor: wait; }
+.td-ring { width: 22px; height: 22px; border-radius: 999px; border: 1.8px solid currentColor; display: inline-flex; align-items: center; justify-content: center; background: transparent; transition: background .16s ease, border-color .16s ease, color .16s ease; }
+.td-ring svg { opacity: .3; transform: scale(.9); transition: opacity .14s ease, transform .14s ease; }
+.td-done-btn.td-p1 { color: #f87171; }
+.td-done-btn.td-p1 .td-ring { background: rgba(239, 68, 68, .12); }
+.td-done-btn.td-p2 { color: #fbbf24; }
+.td-done-btn.td-p2 .td-ring { background: rgba(245, 158, 11, .11); }
+.td-done-btn.td-p3 { color: #60a5fa; }
+.td-done-btn.td-p3 .td-ring { background: rgba(96, 165, 250, .11); }
+.td-done-btn.td-p4 { color: var(--muted); }
+.td-done-btn:hover .td-ring svg { opacity: .92; transform: scale(1); }
+.td-done-btn:focus-visible .td-ring svg { opacity: .92; transform: scale(1); }
+.td-done-btn.pb-focus-visible .td-ring svg { opacity: .92; transform: scale(1); }
+.td-done-btn[aria-checked="true"] .td-ring { background: var(--ok); border-color: var(--ok); color: #06080b; }
+.td-done-btn[aria-checked="true"] .td-ring svg { opacity: 1; transform: scale(1); }
+.td-content-btn { gap: 8px; border-radius: 6px; padding: 1px 0; }
+.td-row .tb-main { gap: 2px; }
+.td-row .tb-name { font-size: 13.5px; font-weight: 600; line-height: 1.25; color: var(--text); }
+.td-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.td-prio { flex: none; font-size: 10px; font-weight: 700; letter-spacing: .03em; padding: 0 5px; border-radius: 4px; line-height: 1.45; }
+.td-prio.td-p1 { background: rgba(239, 68, 68, .18); color: #fca5a5; }
+.td-prio.td-p2 { background: rgba(245, 158, 11, .16); color: #fcd34d; }
+.td-prio.td-p3 { background: rgba(96, 165, 250, .16); color: #93c5fd; }
+.td-due { padding: 2px 7px; border-radius: 6px; font-weight: 600; line-height: 1.3; }
+.td-row.tb-overdue .td-due { background: rgba(239, 68, 68, .16); color: var(--err); }
+.td-row.tb-today .td-due { background: rgba(255, 255, 255, .08); color: var(--accent); }
+.td-open-hint { flex: none; display: inline-flex; color: var(--dim); opacity: .65; transition: opacity .15s ease, color .15s ease; }
+.td-row:hover .td-open-hint { opacity: 1; color: var(--text); }
+.td-content-btn:focus-visible .td-open-hint, button.td-row:focus-visible .td-open-hint { opacity: 1; color: var(--text); }
+.td-content-btn.pb-focus-visible .td-open-hint, button.td-row.pb-focus-visible .td-open-hint { opacity: 1; color: var(--text); }
+.td-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+.td-empty-ico { width: 34px; height: 34px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: rgba(34, 197, 94, .14); color: var(--ok); }
+body[data-theme="white"] .w-trello.td .w-sub { background: rgba(0, 0, 0, .06); }
+body[data-theme="white"] .td-open-btn, body[data-theme="white"] .td-icon-btn { background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .1); }
+body[data-theme="white"] .td-row { background: rgba(0, 0, 0, .03); border-color: rgba(0, 0, 0, .08); }
+body[data-theme="white"] .td-row:hover { background: rgba(0, 0, 0, .055); border-color: rgba(0, 0, 0, .14); }
+body[data-theme="white"] .td-row.tb-today .td-due { background: rgba(15, 118, 110, .12); color: #0f766e; }
+body[data-theme="white"] .td-done-btn.td-p1 { color: #b91c1c; }
+body[data-theme="white"] .td-done-btn.td-p2 { color: #b45309; }
+body[data-theme="white"] .td-done-btn.td-p3 { color: #1d4ed8; }
+body[data-theme="white"] .td-prio.td-p1 { background: rgba(220, 38, 38, .12); color: #991b1b; }
+body[data-theme="white"] .td-prio.td-p2 { background: rgba(217, 119, 6, .13); color: #92400e; }
+body[data-theme="white"] .td-prio.td-p3 { background: rgba(37, 99, 235, .12); color: #1e40af; }
+body[data-theme="white"] .td-done-btn[aria-checked="true"] .td-ring { color: #ffffff; }
+@container (max-height: 130px) { .w-trello.td { padding: 7px 10px; gap: 5px; } .w-trello.td .td-title { padding-bottom: 4px; } .td-row { padding: 5px 8px; min-height: 34px; } .td-meta { display: none; } }
+@container (max-width: 230px) { .td-open-hint, .td-prio { display: none; } .td-row { padding: 6px 8px; gap: 7px; } }
+.td-modal-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+.td-modal { width: 100%; max-width: 340px; border-radius: 16px; padding: 16px; background: #141820; color: var(--text); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 20px 50px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 12px; }
+.td-modal-head { display: flex; align-items: center; gap: 10px; }
+.td-modal-ico { flex: none; width: 30px; height: 30px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: rgba(34, 197, 94, .16); color: var(--ok); }
+.td-modal-title { font-size: 15px; font-weight: 700; line-height: 1.25; color: var(--text); }
+.td-modal-task { padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); display: flex; flex-direction: column; gap: 3px; }
+.td-modal-name { font-size: 13.5px; font-weight: 600; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
+.td-modal-sub { font-size: 11.5px; color: var(--muted); }
+.td-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.td-modal-btn { flex: 1; min-height: 40px; padding: 8px 12px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s ease, transform .1s ease, opacity .15s ease; }
+.td-modal-btn:active { transform: scale(.97); }
+.td-modal-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.td-modal-btn.pb-focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.td-btn-cancel { background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .12); color: var(--text); }
+.td-btn-cancel:hover { background: rgba(255, 255, 255, .11); }
+.td-btn-primary { background: var(--ok); border: 1px solid transparent; color: #06120a; }
+.td-btn-primary:hover { filter: brightness(1.06); }
+body[data-theme="white"] .td-modal { background: #ffffff; border-color: rgba(0, 0, 0, .12); box-shadow: 0 20px 50px rgba(0, 0, 0, .2); }
+body[data-theme="white"] .td-modal-task { background: rgba(0, 0, 0, .035); border-color: rgba(0, 0, 0, .08); }
+body[data-theme="white"] .td-btn-cancel { background: rgba(0, 0, 0, .05); border-color: rgba(0, 0, 0, .12); }
+body[data-theme="white"] .td-btn-cancel:hover { background: rgba(0, 0, 0, .09); }
+body[data-theme="white"] .td-btn-primary { background: #15803d; color: #ffffff; }
+@media (prefers-reduced-motion: reduce) { .td-row, .td-open-btn, .td-icon-btn, .td-done-btn, .td-ring, .td-ring svg, .td-open-hint, .td-modal-btn { transition: none; } }
 /* Task board with GitHub as its source: a title bar that takes the sideways swipe, and one issue's tasks below it */
 .w-trello.tl { padding-top: 4px; }
 .tl-bar { flex: none; display: flex; align-items: center; min-height: 40px; touch-action: pan-y; }

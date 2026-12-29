@@ -228,6 +228,8 @@ public sealed class AgentConfig
     public JiraConfig Jira { get; set; } = new();
     /// <summary>Linear as a source of the Task board widget (off by default). The API key stays on this computer and is write-only.</summary>
     public LinearConfig Linear { get; set; } = new();
+    /// <summary>Todoist as a source of the Task board widget (off by default). The personal API token stays on this computer and is write-only.</summary>
+    public TodoistConfig Todoist { get; set; } = new();
 
     /// <summary>IMAP accounts whose unread messages the Mail widget and the "unread mail" rule count (off by default). Passwords are write-only; the phone gets names and counts, and the latest senders and subjects only for a widget with that option on.</summary>
     public MailConfig Mail { get; set; } = new();
@@ -2446,6 +2448,7 @@ public sealed partial class ConfigStore(string path)
         kept |= GiteaConfig.KeepSecrets(proposed, current.Gitea);
         kept |= JiraConfig.KeepSecrets(proposed, current.Jira);
         kept |= LinearConfig.KeepSecrets(proposed, current.Linear);
+        kept |= TodoistConfig.KeepSecrets(proposed, current.Todoist);
         kept |= MailConfig.KeepPasswords(proposed, current.Mail);
         kept |= JellyfinConfig.KeepApiKey(proposed, current.Jellyfin);
         kept |= KodiConfig.KeepPassword(proposed, current.Kodi);
@@ -3314,6 +3317,7 @@ public sealed partial class ConfigStore(string path)
         c.Gitea = GiteaConfig.Normalized(c.Gitea);
         c.Jira = JiraConfig.Normalized(c.Jira);
         c.Linear = LinearConfig.Normalized(c.Linear);
+        c.Todoist = TodoistConfig.Normalized(c.Todoist);
         c.Mail = MailConfig.Normalized(c.Mail);
         c.Jellyfin = JellyfinConfig.Normalized(c.Jellyfin);
         c.Kodi = KodiConfig.Normalized(c.Kodi);
