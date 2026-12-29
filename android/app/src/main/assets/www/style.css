@@ -3205,14 +3205,14 @@ body[data-theme="white"] .td-done-btn[aria-checked="true"] .td-ring { color: #ff
 @container (max-height: 130px) { .w-trello.td { padding: 7px 10px; gap: 5px; } .w-trello.td .td-title { padding-bottom: 4px; } .td-row { padding: 5px 8px; min-height: 34px; } .td-meta { display: none; } }
 @container (max-width: 230px) { .td-open-hint, .td-prio { display: none; } .td-row { padding: 6px 8px; gap: 7px; } }
 .td-modal-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, .58); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-.td-modal { width: 100%; max-width: 340px; border-radius: 16px; padding: 16px; background: #141820; color: var(--text); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 20px 50px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 12px; }
-.td-modal-head { display: flex; align-items: center; gap: 10px; }
+.td-modal { width: 100%; max-width: 340px; max-height: 100%; overflow: hidden; border-radius: 16px; padding: 16px; background: #141820; color: var(--text); border: 1px solid rgba(255, 255, 255, .12); box-shadow: 0 20px 50px rgba(0, 0, 0, .55); display: flex; flex-direction: column; gap: 12px; }
+.td-modal-head { flex: none; display: flex; align-items: center; gap: 10px; }
 .td-modal-ico { flex: none; width: 30px; height: 30px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; background: rgba(34, 197, 94, .16); color: var(--ok); }
 .td-modal-title { font-size: 15px; font-weight: 700; line-height: 1.25; color: var(--text); }
-.td-modal-task { padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); display: flex; flex-direction: column; gap: 3px; }
+.td-modal-task { min-height: 0; overflow-y: auto; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); display: flex; flex-direction: column; gap: 3px; }
 .td-modal-name { font-size: 13.5px; font-weight: 600; line-height: 1.3; color: var(--text); overflow-wrap: anywhere; }
 .td-modal-sub { font-size: 11.5px; color: var(--muted); }
-.td-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.td-modal-actions { flex: none; display: flex; justify-content: flex-end; gap: 8px; margin-top: 2px; }
 .td-modal-btn { flex: 1; min-height: 40px; padding: 8px 12px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s ease, transform .1s ease, opacity .15s ease; }
 .td-modal-btn:active { transform: scale(.97); }
 .td-modal-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

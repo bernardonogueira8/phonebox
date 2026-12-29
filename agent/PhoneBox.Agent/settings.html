@@ -6875,6 +6875,7 @@ $('linearKey').oninput = () => {
 $('linearKeyRemove').onclick = () => { markRemoving(cfg.linear); cfg.linear.apiKey = ''; $('linearKey').value = ''; renderLinear(); changed(); };
 // Todoist: the personal API token is write-only ("tokenSet" instead)
 let todoistTestSeq = 0;
+const todoistTokenChoice = () => JSON.stringify([typeof cfg.todoist?.token === 'string' ? cfg.todoist.token : null, !!cfg.todoist?.tokenSet]);
 function renderTodoist() {
   const saved = !!cfg.todoist.tokenSet && cfg.todoist.token !== '';
   if (cfg.todoist.token === '') markRemoving(cfg.todoist); // also from Apply JSON without "tokenSet"
@@ -6887,11 +6888,12 @@ $('todoistToken').oninput = () => {
   else if (cfg.todoist.removing) cfg.todoist.token = '';
   else delete cfg.todoist.token;
   $('todoistState').textContent = '';
+  $('todoistTest').disabled = false;
   changed();
 };
-$('todoistTokenRemove').onclick = () => { markRemoving(cfg.todoist); cfg.todoist.token = ''; $('todoistToken').value = ''; $('todoistState').textContent = ''; renderTodoist(); changed(); };
+$('todoistTokenRemove').onclick = () => { markRemoving(cfg.todoist); cfg.todoist.token = ''; $('todoistToken').value = ''; $('todoistState').textContent = ''; $('todoistTest').disabled = false; renderTodoist(); changed(); };
 $('todoistTest').onclick = async () => {
-  const seq = ++todoistTestSeq, form = cfg, state = $('todoistState'), btn = $('todoistTest');
+  const seq = ++todoistTestSeq, form = cfg, asked = todoistTokenChoice(), state = $('todoistState'), btn = $('todoistTest');
   state.textContent = t('panel.connecting');
   btn.disabled = true;
   const sent = typeof cfg.todoist.token === 'string' ? { token: cfg.todoist.token } : {};
@@ -6901,7 +6903,7 @@ $('todoistTest').onclick = async () => {
   } catch (_) { r = { ok: false, errorKind: 'failed' }; }
   if (seq !== todoistTestSeq) return;
   btn.disabled = false;
-  if (form !== cfg) { state.textContent = ''; return; }
+  if (form !== cfg || todoistTokenChoice() !== asked) { state.textContent = ''; return; }
   if (r.ok) {
     state.textContent = t('s.todoist.testOk', { tasks: r.tasks ?? 0, inbox: r.inbox ?? 0, projects: r.projects ?? 0 });
   } else if (r.errorKind === 'setup') {

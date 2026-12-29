@@ -288,12 +288,28 @@ W.trello = {
 
       const dismiss = (restoreFocus = true) => {
         backdrop.remove();
-        document.removeEventListener('keydown', onKey);
+        document.removeEventListener('keydown', onKey, true);
         if (closeDialog === dismiss) closeDialog = null;
         if (restoreFocus && tickEl?.isConnected) tickEl.focus({ preventScroll: true });
       };
+      const focusables = [cancelBtn, confirmBtn];
       const onKey = (e) => {
-        if (e.key === 'Escape') { e.preventDefault(); dismiss(true); }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          e.stopPropagation();
+          dismiss(true);
+          return;
+        }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = focusables.indexOf(document.activeElement);
+          const next = e.shiftKey
+            ? (idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1])
+            : (idx < 0 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1]);
+          next.focus({ preventScroll: true });
+        }
       };
       cancelBtn.onclick = () => dismiss(true);
       backdrop.onclick = (e) => { if (e.target === backdrop) dismiss(true); };
@@ -311,7 +327,7 @@ W.trello = {
         h('div', 'td-modal-actions', cancelBtn, confirmBtn));
       backdrop.append(dialog);
       document.body.append(backdrop);
-      document.addEventListener('keydown', onKey);
+      document.addEventListener('keydown', onKey, true);
       closeDialog = dismiss;
       confirmBtn.focus({ preventScroll: true });
     };

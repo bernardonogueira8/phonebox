@@ -71,20 +71,33 @@ test('completing a task and opening Todoist on the PC work together without nest
   await box.locator('.tb-row-btn').nth(1).click();
   await expect(page.locator('#toast')).toContainText('Opening on the PC');
 
-  // Tapping the complete button opens a confirmation popup; Cancel does not complete the task
+  // Tapping the complete button opens a confirmation popup; Tab stays trapped inside and Escape cancels without navigating
   const tick = box.getByRole('checkbox', { name: 'Complete task · Review pull requests' });
   await tick.click();
   const dialog = page.getByRole('dialog', { name: 'Complete this task?' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Review pull requests');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  const cancelBtn = dialog.getByRole('button', { name: 'Cancel' });
+  const confirmBtn = dialog.getByRole('button', { name: 'Complete task' });
+  await expect(confirmBtn).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(confirmBtn).toBeFocused();
+  await page.evaluate(() => {
+    window.docEscapeFired = false;
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.docEscapeFired = true; }, { once: true });
+  });
+  await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+  await expect(tick).toBeFocused();
+  expect(await page.evaluate(() => window.docEscapeFired)).toBe(false);
   await expect(box.locator('.tb-row')).toHaveCount(3);
 
   // Confirming in the popup completes the task and removes it from the board
   await tick.click();
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Complete task' }).click();
+  await confirmBtn.click();
   await expect(dialog).toBeHidden();
   await expect(box.locator('.tb-row')).toHaveCount(2);
 
@@ -123,8 +136,8 @@ for (const [name, enabled, errorKind, language, text] of [
   });
 }
 
-test('Todoist widget options show for Todoist only and the token in Settings is write-only', async ({ page }) => {
-  await page.goto('/settings/');
+test('Todoist widget options show for Todoist only and the token in Settings is write-only across save and reload', async ({ page }) => {
+  await page.goto('/settings/#s/connections/todoist');
   await page.waitForFunction(() => typeof cfg === 'object' && cfg && typeof renderTodoist === 'function');
   expect(await page.evaluate(() => {
     const d = widgetDef('trello');
@@ -134,13 +147,58 @@ test('Todoist widget options show for Todoist only and the token in Settings is 
     });
   })).toEqual([['todoist'], ['todoist'], ['todoist']]);
 
-  await page.evaluate(() => { cfg.todoist = { enabled: true, tokenSet: true }; renderTodoist(); });
+  // Save a token, reload Settings, and verify it comes back write-only (redacted to tokenSet)
+  await page.locator('#todoistToken').fill('todoist_demo_token_123456');
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).toBeDisabled();
+  await page.reload();
+  await page.waitForFunction(() => typeof cfg === 'object' && cfg && cfg.todoist && cfg.todoist.tokenSet === true);
+  expect(await page.evaluate(() => cfg.todoist.token)).toBeUndefined();
   await expect(page.locator('#todoistToken')).toHaveValue('');
   await expect(page.locator('#todoistToken')).toHaveAttribute('placeholder', '••••••••');
-  await page.locator('#todoistTest').evaluate((b) => b.click());
+
+  // Test uses the stored token when the input is left blank
+  await page.locator('#todoistTest').click();
   await expect(page.locator('#todoistState')).toContainText('Connected · 4 tasks (3 in Inbox, 2 projects)');
-  await page.locator('#todoistTokenRemove').evaluate((b) => b.click());
+
+  // Saving another change without retyping keeps the stored token
+  await page.locator('[data-bind="todoist.enabled"]').evaluate((el) => el.click());
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).toBeDisabled();
+  await page.reload();
+  await page.waitForFunction(() => typeof cfg === 'object' && cfg && cfg.todoist && cfg.todoist.tokenSet === true);
+  await expect(page.locator('#todoistToken')).toHaveAttribute('placeholder', '••••••••');
+
+  // Editing the token while a Test request is in flight discards the stale response and keeps Test enabled
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = (url, opts) => {
+      if (String(url).endsWith('/api/todoist/test')) {
+        return new Promise((resolve) => {
+          window.finishTodoistTest = () => resolve(new Response(JSON.stringify({ ok: true, tasks: 9, inbox: 9, projects: 1 }), { headers: { 'Content-Type': 'application/json' } }));
+        });
+      }
+      return real(url, opts);
+    };
+  });
+  await page.locator('#todoistTest').click();
+  await expect(page.locator('#todoistState')).toContainText('Connecting');
+  await page.locator('#todoistToken').fill('different_token_987654321');
+  await page.evaluate(() => window.finishTodoistTest());
+  await expect(page.locator('#todoistTest')).toBeEnabled();
+  await expect(page.locator('#todoistState')).toHaveText('');
+
+  // Reload to restore real demo fetch, click Remove, save, and verify the token is cleared
+  await page.reload();
+  await page.waitForFunction(() => typeof cfg === 'object' && cfg && cfg.todoist && cfg.todoist.tokenSet === true);
+  await page.locator('#todoistTokenRemove').click();
   expect(await page.evaluate(() => cfg.todoist.token)).toBe('');
-  await page.locator('#todoistTest').evaluate((b) => b.click());
+  await page.locator('#todoistTest').click();
   await expect(page.locator('#todoistState')).toContainText('Enter a token in Settings › General › Todoist');
+  await page.locator('#save').click();
+  await expect(page.locator('#save')).toBeDisabled();
+  await page.reload();
+  await page.waitForFunction(() => typeof cfg === 'object' && cfg && cfg.todoist);
+  expect(await page.evaluate(() => cfg.todoist.tokenSet)).toBe(false);
+  await expect(page.locator('#todoistToken')).toHaveAttribute('placeholder', '');
 });

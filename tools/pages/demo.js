@@ -1580,8 +1580,9 @@
     }
     // Task board with Todoist: made-up tasks across Inbox and projects (supports test, complete and open in demo)
     if (path === '/api/todoist/test' && method === 'POST') {
-      const sent = parse(body) || {};
-      if (sent.token === '') return json({ ok: false, errorKind: 'setup' });
+      const sent = parse(body) || {}, stored = (await config()).todoist || {};
+      const token = sent.token === undefined || sent.token === null ? stored.token : String(sent.token).trim();
+      if (!token) return json({ ok: false, errorKind: 'setup' });
       return json({ ok: true, errorKind: null, projects: 2, tasks: 4, inbox: 3, statusCode: 200 });
     }
     if (path === '/api/todoist' || path === '/api/todoist/complete' || path === '/api/todoist/open') {
@@ -2286,7 +2287,7 @@
     if (path === '/api/settings/file') return json(window.__demoSettingsFile || { ignored: [], kept: null });
     if (path === '/api/settings') {
       if (method === 'PUT') {
-        const { jellyfin: old = {}, kodi: oldKodi = {} } = await config(); // read first: nothing is waited for between the version check and the save
+        const { jellyfin: old = {}, kodi: oldKodi = {}, todoist: oldTodoist = {} } = await config(); // read first: nothing is waited for between the version check and the save
         // a save over settings that changed since this page loaded them is refused, as by the agent (X-Config-Version)
         const loaded = headers.get('X-Config-Version');
         if (loaded && +loaded !== cfgVersion()) return json({ error: 'The settings were changed in another tab or window after this one loaded them. Reload the page to see them; the changes made here were not saved.' }, 409);
@@ -2316,6 +2317,12 @@
           delete k.passwordSet;
           k.port = port(k);
         }
+        if (c.todoist) { // write-only personal API token: omitted keeps stored one, "" clears it
+          const td = c.todoist;
+          td.token = (td.token ?? oldTodoist.token)?.trim() || '';
+          if (!td.token) delete td.token;
+          delete td.tokenSet;
+        }
         if (Array.isArray(c.lights?.elgato)) { // as LightsConfig.Normalized: an id stays when its light is renamed, and no two are the same
           const ids = new Set();
           for (const l of c.lights.elgato) if (!/^[a-z0-9-]{1,48}$/.test(l.id || '') || ids.has(l.id)) delete l.id; else ids.add(l.id);
@@ -2333,6 +2340,7 @@
       const shown = JSON.parse(JSON.stringify(await config()));
       if (shown.jellyfin) { shown.jellyfin.apiKeySet = !!shown.jellyfin.apiKey; delete shown.jellyfin.apiKey; }
       if (shown.kodi) { shown.kodi.passwordSet = !!shown.kodi.password; delete shown.kodi.password; }
+      if (shown.todoist) { shown.todoist.tokenSet = !!shown.todoist.token; delete shown.todoist.token; }
       return json(shown, 200, { 'X-Config-Version': String(cfgVersion()), 'X-GitHub-Wanted': githubWanted(shown) ? '1' : '0' });
     }
     if (path === '/api/games/rtss/measure' && method === 'POST') { demoRtss.state = 'measuring'; return json(demoRtssSnapshot(false)); }
