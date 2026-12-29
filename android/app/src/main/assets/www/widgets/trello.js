@@ -277,9 +277,14 @@ W.trello = {
       dialog.setAttribute('aria-labelledby', headingId);
 
       const subParts = [card.list, when(card)].filter(Boolean);
+      const taskNameEl = h('div', 'td-modal-name', card.name);
+      taskNameEl.id = headingId + '-task';
       const taskPreview = h('div', 'td-modal-task',
-        h('div', 'td-modal-name', card.name),
+        taskNameEl,
         subParts.length ? h('div', 'td-modal-sub', subParts.join(' · ')) : null);
+      taskPreview.tabIndex = 0;
+      taskPreview.setAttribute('role', 'region');
+      taskPreview.setAttribute('aria-labelledby', taskNameEl.id);
 
       const cancelBtn = h('button', 'td-modal-btn td-btn-cancel', t('s.cancel'));
       cancelBtn.type = 'button';
@@ -292,7 +297,7 @@ W.trello = {
         if (closeDialog === dismiss) closeDialog = null;
         if (restoreFocus && tickEl?.isConnected) tickEl.focus({ preventScroll: true });
       };
-      const focusables = [cancelBtn, confirmBtn];
+      const focusables = [taskPreview, cancelBtn, confirmBtn];
       const onKey = (e) => {
         if (e.key === 'Escape') {
           e.preventDefault();

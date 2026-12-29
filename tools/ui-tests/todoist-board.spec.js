@@ -77,13 +77,21 @@ test('completing a task and opening Todoist on the PC work together without nest
   const dialog = page.getByRole('dialog', { name: 'Complete this task?' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('Review pull requests');
+  const detailsRegion = dialog.getByRole('region', { name: 'Review pull requests' });
   const cancelBtn = dialog.getByRole('button', { name: 'Cancel' });
   const confirmBtn = dialog.getByRole('button', { name: 'Complete task' });
+  await expect(detailsRegion).toHaveAttribute('tabindex', '0');
   await expect(confirmBtn).toBeFocused();
   await page.keyboard.press('Tab');
+  await expect(detailsRegion).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(cancelBtn).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirmBtn).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
   await expect(cancelBtn).toBeFocused();
   await page.keyboard.press('Shift+Tab');
-  await expect(confirmBtn).toBeFocused();
+  await expect(detailsRegion).toBeFocused();
   await page.evaluate(() => {
     window.docEscapeFired = false;
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.docEscapeFired = true; }, { once: true });
