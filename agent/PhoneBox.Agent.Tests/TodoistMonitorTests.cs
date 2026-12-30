@@ -74,8 +74,9 @@ public sealed class TodoistMonitorTests : IDisposable
     private sealed class FakeTime(DateTimeOffset now) : TimeProvider
     {
         public DateTimeOffset Now { get; set; } = now;
+        public TimeZoneInfo Zone { get; set; } = TimeZoneInfo.Utc;
         public override DateTimeOffset GetUtcNow() => Now;
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public override TimeZoneInfo LocalTimeZone => Zone;
     }
 
     private sealed class FakeTodoist : HttpMessageHandler
@@ -300,6 +301,166 @@ public sealed class TodoistMonitorTests : IDisposable
         Assert.Single(refreshed.Snapshot.Cards);
         Assert.Equal("2026-12-30", refreshed.Snapshot.Cards[0].Date);
         Assert.NotEqual(handle, refreshed.Snapshot.Cards[0].Task); // due date is part of the HMAC handle
+    }
+
+    [Fact]
+    public async Task RecurringTaskCompletionInvalidatesHandleWhenRefreshFails()
+    {
+        var closeCalls = 0;
+        _todoist.Answer = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/close")) { closeCalls++; return new HttpResponseMessage(HttpStatusCode.NoContent); }
+            if (closeCalls > 0) return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+            if (path.EndsWith("/projects")) return Ok(Page([Project("p-inbox", "Inbox", inbox: true)]));
+            return Ok(Page([TaskItem("t-rec", "Daily standup", due: "2026-12-29", recurring: true)]));
+        };
+
+        var (_, monitor, _) = Start(Json(complete: true));
+        await Tick(monitor);
+        var board = monitor.Board(null, "p/t")!;
+        var handle = board.Snapshot.Cards[0].Task!.Value;
+
+        static int? StatusOf(IResult r) => (r as IStatusCodeHttpResult)?.StatusCode;
+
+        var first = await monitor.CompleteAsync(null, "p/t", handle, board.List, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status200OK, StatusOf(first));
+        Assert.Empty(Shown(monitor, "p/t").Cards);
+
+        var repeat = await monitor.CompleteAsync(null, "p/t", handle, board.List, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status404NotFound, StatusOf(repeat));
+        Assert.Equal(1, closeCalls);
+    }
+
+    [Fact]
+    public async Task RecurringTaskCompletionInvalidatesHandleDuringRetryAfterWindow()
+    {
+        var closeCalls = 0;
+        _todoist.Answer = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/projects")) return Ok(Page([Project("p-inbox", "Inbox", inbox: true)]));
+            return Ok(Page([TaskItem("t-rec", "Daily standup", due: "2026-12-29", recurring: true)]));
+        };
+
+        var (_, monitor, _) = Start(Json(complete: true));
+        await Tick(monitor);
+        var board = monitor.Board(null, "p/t")!;
+        var handle = board.Snapshot.Cards[0].Task!.Value;
+
+        // Trigger a 429 with Retry-After: 10 minutes while keeping the task published
+        _time.Now += TodoistMonitor.PollEvery;
+        _todoist.Answer = (req, _) =>
+        {
+            if (req.RequestUri!.AbsolutePath.EndsWith("/close"))
+            {
+                closeCalls++;
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+            var r = Ok("", HttpStatusCode.TooManyRequests);
+            r.Headers.RetryAfter = new(TimeSpan.FromMinutes(10));
+            return r;
+        };
+        await Tick(monitor);
+        Assert.Single(Shown(monitor, "p/t").Cards);
+
+        var callsBeforeComplete = _todoist.Calls.Count;
+        static int? StatusOf(IResult r) => (r as IStatusCodeHttpResult)?.StatusCode;
+
+        var first = await monitor.CompleteAsync(null, "p/t", handle, board.List, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status200OK, StatusOf(first));
+        Assert.Equal(callsBeforeComplete + 1, _todoist.Calls.Count); // only POST /close; refresh skipped by Retry-After
+        Assert.Empty(Shown(monitor, "p/t").Cards);
+
+        var repeat = await monitor.CompleteAsync(null, "p/t", handle, board.List, CancellationToken.None);
+        Assert.Equal(StatusCodes.Status404NotFound, StatusOf(repeat));
+        Assert.Equal(1, closeCalls);
+    }
+
+    [Fact]
+    public async Task IntradayRecurringTaskGetsDistinctHandleOnSameCalendarDay()
+    {
+        var closeCalls = 0;
+        _todoist.Answer = (req, _) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/projects")) return Ok(Page([Project("p-inbox", "Inbox", inbox: true)]));
+            if (path.EndsWith("/close")) { closeCalls++; return new HttpResponseMessage(HttpStatusCode.NoContent); }
+            return Ok(Page([TaskItem("t-intra", "Drink water", due: closeCalls == 0 ? "2026-12-29T10:00:00Z" : "2026-12-29T12:00:00Z", recurring: true)]));
+        };
+
+        var (_, monitor, _) = Start(Json(complete: true));
+        await Tick(monitor);
+        var board = monitor.Board(null, "p/t")!;
+        var oldHandle = board.Snapshot.Cards[0].Task!.Value;
+        Assert.Equal("2026-12-29", board.Snapshot.Cards[0].Date);
+
+        static int? StatusOf(IResult r) => (r as IStatusCodeHttpResult)?.StatusCode;
+
+        Assert.Equal(StatusCodes.Status200OK, StatusOf(await monitor.CompleteAsync(null, "p/t", oldHandle, board.List, CancellationToken.None)));
+        var refreshed = monitor.Board(null, "p/t")!;
+        Assert.Single(refreshed.Snapshot.Cards);
+        Assert.Equal("2026-12-29", refreshed.Snapshot.Cards[0].Date);
+        Assert.NotEqual(oldHandle, refreshed.Snapshot.Cards[0].Task);
+
+        Assert.Equal(StatusCodes.Status404NotFound, StatusOf(await monitor.CompleteAsync(null, "p/t", oldHandle, board.List, CancellationToken.None)));
+        Assert.Equal(1, closeCalls);
+    }
+
+    [Fact]
+    public async Task ParseDueAndTodayFilterConvertFixedUtcToLocalZoneWhilePreservingDateOnlyAndFloating()
+    {
+        var utcMinus3 = TimeZoneInfo.CreateCustomTimeZone("UTC-3", TimeSpan.FromHours(-3), "UTC-3", "UTC-3");
+        var utcPlus9 = TimeZoneInfo.CreateCustomTimeZone("UTC+9", TimeSpan.FromHours(9), "UTC+9", "UTC+9");
+
+        // Fixed-time UTC / offset conversions
+        Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-30T01:00:00Z", utcMinus3));
+        Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-30T01:00:00.000000Z", utcMinus3));
+        Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-30T01:00:00+00:00", utcMinus3));
+        Assert.Equal("2026-12-30", TodoistMonitor.ParseDue("2026-12-29T16:00:00Z", utcPlus9));
+
+        // Date-only and floating times remain unchanged across timezones
+        foreach (var zone in new[] { utcMinus3, utcPlus9 })
+        {
+            Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-29", zone));
+            Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-29T23:30:00", zone));
+            Assert.Equal("2026-12-29", TodoistMonitor.ParseDue("2026-12-29T00:15:00.500000", zone));
+        }
+
+        // Invalid strings return null
+        foreach (var invalid in new[] { null, "", "not-a-date", "2026-12-29T25:00:00Z", "2026-99-99" })
+            Assert.Null(TodoistMonitor.ParseDue(invalid, utcMinus3));
+
+        // End-to-end today view in UTC-3 at 2026-12-29T23:00:00Z (local 2026-12-29 20:00)
+        _time.Zone = utcMinus3;
+        _time.Now = DateTimeOffset.Parse("2026-12-29T23:00:00Z");
+        _todoist.Answer = (req, _) => req.RequestUri!.AbsolutePath.EndsWith("/projects")
+            ? Ok(Page([Project("p-inbox", "Inbox", inbox: true)]))
+            : Ok(Page([TaskItem("t-late-utc", "Late UTC task", due: "2026-12-30T01:00:00Z")]));
+
+        var (_, monitorMinus3, _) = Start(Json(view: "today"));
+        await Tick(monitorMinus3);
+        var todayMinus3 = Shown(monitorMinus3).Cards;
+        Assert.Single(todayMinus3);
+        Assert.Equal("Late UTC task", todayMinus3[0].Name);
+        Assert.Equal("2026-12-29", todayMinus3[0].Date);
+
+        // End-to-end today view in UTC+9 at 2026-12-29T14:00:00Z (local 2026-12-29 23:00)
+        _time.Zone = utcPlus9;
+        _time.Now = DateTimeOffset.Parse("2026-12-29T14:00:00Z");
+        _todoist.Answer = (req, _) => req.RequestUri!.AbsolutePath.EndsWith("/projects")
+            ? Ok(Page([Project("p-inbox", "Inbox", inbox: true)]))
+            : Ok(Page([
+                TaskItem("t-tomorrow-local", "Tomorrow in Tokyo", due: "2026-12-29T16:00:00Z"),
+                TaskItem("t-date-only", "Date only", due: "2026-12-29"),
+                TaskItem("t-floating", "Floating evening", due: "2026-12-29T23:30:00"),
+            ]));
+
+        var (_, monitorPlus9, _) = Start(Json(view: "today"));
+        await Tick(monitorPlus9);
+        var todayPlus9 = Shown(monitorPlus9).Cards;
+        Assert.Equal(["Date only", "Floating evening"], todayPlus9.Select(c => c.Name));
+        Assert.All(todayPlus9, c => Assert.Equal("2026-12-29", c.Date));
     }
 
     // ---------------------------------------------------------------- opt-in open on PC

@@ -237,7 +237,7 @@ W.trello = {
         try { await api('/todoist/open' + mine + q, 'POST', 8000); toast(t('w.trello.opening'), 'ok'); }
         catch (e) {
           toast(t(e.status ? 'w.todoist.openFailed' : 'panel.pcNoAnswer'), 'err');
-          if (e.status && card) { await load(); render(); }
+          if (e.status && card && !stopped) await readTasks();
         }
         finally { busy = false; }
         return;

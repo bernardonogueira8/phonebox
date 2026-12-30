@@ -85,8 +85,8 @@ public sealed partial class TodoistMonitor : BackgroundService
 
     internal static bool Wanted(AgentConfig c) => IssueMonitor.Wanted(c, Source);
 
-    internal static Guid HandleOf(string taskId, string? dueDate) =>
-        new(HMACSHA256.HashData(HandleKey, Encoding.UTF8.GetBytes(taskId + "\0" + (dueDate ?? ""))).AsSpan(0, 16));
+    internal static Guid HandleOf(string taskId, string? due) =>
+        new(HMACSHA256.HashData(HandleKey, Encoding.UTF8.GetBytes(taskId + "\0" + (due ?? ""))).AsSpan(0, 16));
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant)]
     private static partial Regex TaskIdShape();
@@ -259,15 +259,12 @@ public sealed partial class TodoistMonitor : BackgroundService
             {
                 if (_published.Account == account && _published.List == list)
                 {
+                    var remaining = _published.Items.Where(e => e.TaskId != entry.TaskId).ToList();
+                    _published = _published with { Items = remaining };
                     if (entry.IsRecurring)
                     {
                         _nextPoll = DateTimeOffset.MinValue;
                         await TickCore(ct);
-                    }
-                    else
-                    {
-                        var remaining = _published.Items.Where(e => e.TaskId != entry.TaskId).ToList();
-                        _published = _published with { Items = remaining };
                     }
                 }
             }
@@ -439,10 +436,11 @@ public sealed partial class TodoistMonitor : BackgroundService
                 var project = projectId is not null && projects.TryGetValue(projectId, out var pn) ? pn : "Inbox";
                 var isInbox = inboxId is not null ? projectId == inboxId : string.Equals(project, "Inbox", StringComparison.OrdinalIgnoreCase);
                 var dueObj = node["due"] as JsonObject;
-                var date = ParseDue(Text(dueObj?["date"]));
+                var rawDue = Text(dueObj?["date"]);
+                var date = ParseDue(rawDue, _time.LocalTimeZone);
                 var recurring = Bool(dueObj?["is_recurring"]);
                 var priority = node["priority"] is JsonValue pv && pv.TryGetValue<int>(out var pr) && pr is >= 1 and <= 4 ? pr : 1;
-                items.Add(new(id, name, project, isInbox, date, priority, recurring, HandleOf(id, date)));
+                items.Add(new(id, name, project, isInbox, date, priority, recurring, HandleOf(id, rawDue)));
             }
             var next = Text(body["next_cursor"]);
             if (string.IsNullOrEmpty(next) || next == cursor) break;
@@ -473,11 +471,30 @@ public sealed partial class TodoistMonitor : BackgroundService
 
     private static bool Bool(JsonNode? value) => value is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
-    private static string? ParseDue(string? raw)
+    internal static string? ParseDue(string? raw, TimeZoneInfo localZone)
     {
         if (string.IsNullOrEmpty(raw)) return null;
-        var day = raw.Length >= 10 ? raw[..10] : raw;
-        return DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
-            ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        if (raw.Length == 10)
+        {
+            return DateOnly.TryParseExact(raw, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d)
+                ? d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : null;
+        }
+        if (raw.Length > 10 && raw[10] is 'T' or 't')
+        {
+            if (!DateOnly.TryParseExact(raw.AsSpan(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+                return null;
+            var hasZone = raw.AsSpan(11).IndexOfAny(['Z', 'z', '+', '-']) >= 0;
+            if (hasZone)
+            {
+                if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dto))
+                    return null;
+                var local = TimeZoneInfo.ConvertTime(dto, localZone);
+                return DateOnly.FromDateTime(local.DateTime).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+            if (!DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+                return null;
+            return DateOnly.FromDateTime(dt).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+        return null;
     }
 }

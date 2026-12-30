@@ -210,3 +210,95 @@ test('Todoist widget options show for Todoist only and the token in Settings is 
   expect(await page.evaluate(() => cfg.todoist.tokenSet)).toBe(false);
   await expect(page.locator('#todoistToken')).toHaveAttribute('placeholder', '');
 });
+
+test('open failure during an in-flight refresh recovers without stale clobber or stuck polling', async ({ page }) => {
+  await page.goto('/panel/');
+  await page.evaluate((c) => { localStorage.clear(); localStorage.setItem('pb-demo-config', JSON.stringify(c)); }, config({ openTodoist: true }));
+  await page.addInitScript(() => {
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const board = (task, name, updated, refreshInMs) => ({
+      enabled: true, canComplete: false, canOpen: true, list: 'demo', refreshInMs,
+      snapshot: {
+        connected: true, errorKind: null, updated,
+        cards: [{ task, name, list: 'Inbox', priority: 1, date: null, done: false }],
+      },
+    });
+    window.todoistCalls = [];
+    window.todoistGets = 0;
+    window.resolveFirstRefresh = null;
+    window.resolvePolledRefresh = null;
+    let real = window.fetch;
+    Object.defineProperty(window, 'fetch', {
+      configurable: true,
+      get: () => (url, opts) => {
+        const u = String(url && url.url || url);
+        const method = (opts && opts.method) || 'GET';
+        if (/\/todoist\/open\?/.test(u)) {
+          window.todoistCalls.push(method + ' ' + u.slice(u.search(/\/todoist/)));
+          return Promise.resolve(json({ ok: false }, 400));
+        }
+        if (/\/todoist\?/.test(u)) {
+          window.todoistCalls.push(method + ' ' + u.slice(u.search(/\/todoist/)));
+          if (u.includes('refresh=true')) {
+            return new Promise((resolve) => {
+              window.resolveFirstRefresh = (name = 'Late stale task') =>
+                resolve(json(board('00000000-0000-0000-0000-000000000001', name, 99, 60000)));
+            });
+          }
+          window.todoistGets += 1;
+          if (window.todoistGets === 1) {
+            return Promise.resolve(json(board('00000000-0000-0000-0000-000000000001', 'Stale task', 1, 60000)));
+          }
+          if (window.todoistGets === 2) {
+            return Promise.resolve(json(board('00000000-0000-0000-0000-000000000002', 'Refreshed task', 2, 1000)));
+          }
+          return new Promise((resolve) => {
+            window.resolvePolledRefresh = () =>
+              resolve(json(board('00000000-0000-0000-0000-000000000003', 'Polled task', 3, 60000)));
+          });
+        }
+        return real(url, opts);
+      },
+      set: (f) => { real = f; },
+    });
+  });
+  await page.reload();
+
+  const box = page.locator('.w-trello');
+  const refreshBtn = box.locator('.tb-refresh');
+  await expect(box.locator('.tb-name')).toHaveText('Stale task');
+
+  // Start a manual refresh that stays pending.
+  await refreshBtn.click();
+  await expect(refreshBtn).toBeDisabled();
+  await expect(refreshBtn).toHaveClass(/busy/);
+  await page.waitForFunction(() => typeof window.resolveFirstRefresh === 'function');
+
+  // Tapping the stale task while refresh is in flight fails with 400 and triggers recovery readTasks().
+  await box.locator('button.tb-row').click();
+  await expect(page.locator('#toast')).toContainText('Could not open Todoist on the PC');
+  await expect(box.locator('.tb-name')).toHaveText('Refreshed task');
+  await expect(refreshBtn).toBeEnabled();
+  await expect(refreshBtn).not.toHaveClass(/busy/);
+
+  // Resolving the superseded refresh with stale data must not clobber the recovered board or re-lock the button.
+  await page.evaluate(() => window.resolveFirstRefresh('Late stale task'));
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
+  await expect(box.locator('.tb-name')).toHaveText('Refreshed task');
+  await expect(refreshBtn).toBeEnabled();
+  await expect(refreshBtn).not.toHaveClass(/busy/);
+
+  // Because recovery rescheduled nextRead from refreshInMs: 1000, the next automatic tick polls and updates the board.
+  await expect.poll(() => page.evaluate(() => window.todoistGets), { timeout: 5000 }).toBeGreaterThanOrEqual(3);
+  await page.evaluate(() => window.resolvePolledRefresh());
+  await expect(box.locator('.tb-name')).toHaveText('Polled task');
+
+  const calls = await page.evaluate(() => window.todoistCalls);
+  expect(calls.filter((c) => c.startsWith('POST /todoist/open?'))).toEqual([
+    'POST /todoist/open?widget=one%2Ftb&task=00000000-0000-0000-0000-000000000001&list=demo',
+  ]);
+  expect(calls.filter((c) => c.includes('refresh=true'))).toHaveLength(1);
+});
