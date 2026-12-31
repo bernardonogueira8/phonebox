@@ -1,6 +1,8 @@
-import { $, dayReady, dayTime, dayToday, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, lightOf, phoneMediaArt, phoneMediaControl, phoneMediaPlayers, phoneMediaPlayerIcon, selectPhoneMediaPlayer, openPhoneMediaPlayer, setPhoneMediaPlayerOrder, phoneAudio, phoneMute, phoneVolume, resolveMedia, setMediaChoice, LOCALE, mediaHtml, METRICS, metricOf, PANEL_HEADERS, PREVIEW, Q_STYLE, providerLogo, S_ORDER, scrollBehavior, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, idle, keyButton, setKeyFace, labelled, levelOf, linkGitHubPullRequest, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushIsOn, pushView, quotaProviders, quotaWanted, hiddenAccountsFor, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, releaseArt, configMark, configReadSince, loadConfig, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, cpuModel, cpuSensors, degText, gpuFan, gpuPower, store, t, tick, toast, toolTitle, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, mainCount, gotoPageRef, tapPlayPause, endPlayHold, seekMedia, notePic, wallNow, clockNow, noteColour, noteTellers, notesChanged, markNotesRead, nightOn, dimmed, setText, boxOf, refreshQuotas, openOnPc } from '../main.js';
+import { $, dayReady, dayTime, dayToday, API, D, LEVEL_COLOR, alarmWake, isWorkBuddyApproval, approvals, decideApproval, lightOf, phoneMediaArt, phoneMediaControl, phoneMediaPlayers, phoneMediaPlayerIcon, selectPhoneMediaPlayer, openPhoneMediaPlayer, setPhoneMediaPlayerOrder, phoneAudio, phoneMute, phoneVolume, resolveMedia, setMediaChoice, LOCALE, mediaHtml, METRICS, metricOf, PANEL_HEADERS, PREVIEW, Q_STYLE, providerLogo, S_ORDER, scrollBehavior, agentClock, ago, api, bridge, averageColor, buildLayout, buzz, cfg, chime, cfgVersion, chart, whiteChartDash, color, cssVar, currentProcessesSort, emit, fillIcon, fmtClock, clockPeriod, fmtDur, fmtHM, fmtMem, fmtReset, fmtTime, fmtValue, gotoProcesses, gpuMem, gpusOf, h, en, haptic, hasProcessesPage, hist, hour12, icon, idle, keyButton, setKeyFace, labelled, levelOf, linkGitHubPullRequest, mediaPosMs, metricText, online, openSheet, paceInfo, pad, prRow, pushIsOn, pushView, quotaProviders, quotaWanted, hiddenAccountsFor, r1, swapGb, registerProcessesSorter, renderStatus, ringSvg, setArtColor, releaseArt, configMark, configReadSince, loadConfig, localWriteStored, setMediaState, setVolDragging, shortDur, shortGpu, cpuModel, cpuSensors, degText, gpuFan, gpuPower, store, t, tick, toast, toolTitle, volDragging, wxBlock, wxDeg, wxIcon, emo, rich, tp, tpv, quotaText, providersFor, pages, curPage, mainCount, gotoPageRef, tapPlayPause, endPlayHold, seekMedia, notePic, wallNow, clockNow, noteColour, noteTellers, notesChanged, markNotesRead, nightOn, dimmed, setText, boxOf, refreshQuotas, openOnPc } from '../main.js';
 import { W } from '../registry.js';
 import { markdown } from './markdown.js';
+import { dictationErrors, dictationSessions } from './dictation-session.js';
+import { stopNotifyVoice } from '../notify-voice.js';
 import { weatherCity } from '../main.js';
 import { weekStartDay } from './time.js';
 import { invalidateDeckState, deckState, listenToggleButton, isSilencingSpeakers } from './controls.js';
@@ -1926,14 +1928,16 @@ W.sessions = {
       const refreshLabels = () => { for (const [el, st] of labels) el.textContent = stepAge(st); };
       const toolName = (n) => n.startsWith('mcp__') ? n.slice(5).replace(/__/g, ' › ') : n;
       const clip = (text, n) => text.length > n ? text.slice(0, n) + '…' : text;
-      const assistantLabel = () => s.tool === 'dsh' ? toolTitle(s.tool) : s.tool === 'kiro' ? 'Kiro' : s.tool === 'opencode' ? 'OpenCode' : 'Claude';
+      const assistantLabel = () => s.tool === 'dsh' ? toolTitle(s.tool) : s.tool === 'kiro' ? 'Kiro' : s.tool === 'opencode' ? 'OpenCode' : s.tool === 'antigravity' ? 'Antigravity' : 'Claude';
       const offNote = () => s.tool === 'dsh'
         ? tp('The conversation is off. Turn on Show DSH sessions and Show the conversation on the phone in Settings › General › DeepSeek Harness.')
-        : s.tool === 'kiro'
-        ? tp('The conversation is off. Turn it on in Settings › General › Kiro sessions › Show the conversation on the phone.')
-        : s.tool === 'opencode'
-          ? tp('The conversation is off. Turn it on in Settings › General › OpenCode › Show the conversation on the phone.')
-          : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
+        : s.tool === 'antigravity'
+          ? tp('The conversation is off. Turn on Show Antigravity sessions and Show the conversation on the phone in Settings › General › Antigravity sessions.')
+          : s.tool === 'kiro'
+            ? tp('The conversation is off. Turn it on in Settings › General › Kiro sessions › Show the conversation on the phone.')
+            : s.tool === 'opencode'
+              ? tp('The conversation is off. Turn it on in Settings › General › OpenCode › Show the conversation on the phone.')
+              : tp('The conversation is off. Turn it on in Settings › Claude Code › Show the conversation on the phone.');
       const message = (m, full) => h('div', 'conv-msg ' + m.role,
         h('span', 'conv-who', m.role === 'user' ? tp('You') : assistantLabel()),
         h('div', full ? 'conv-text md' : 'conv-text md clamp', markdown(full ? m.text : clip(m.text, 500))));
@@ -2136,20 +2140,147 @@ W.sessions = {
       const timer = setInterval(refresh, 120000);
       return () => { gone = true; clearInterval(timer); clearInterval(settingsTimer); };
     };
+    const replyApprovalOf = (s) => approvals.find((a) => a.reply === true && isOf(s, a)) || null;
+    const replySection = (panel, s) => {
+      const box = h('div', 'session-reply');
+      box.hidden = true;
+      panel.append(box);
+      const canListen = () => !!(bridge && bridge.listen && bridge.canListen);
+      let activeId = null, gone = false, sending = false, speechSession = 0, speechBase = '';
+      let micBtn = null, field = null, sendBtn = null, doneBtn = null;
+      const stopSpeech = (cancel = true) => {
+        if (speechSession) {
+          const id = speechSession;
+          speechSession = 0;
+          dictationSessions.delete(id);
+          if (cancel) { try { bridge?.cancelListening?.(id); } catch (_) {} }
+        }
+        if (micBtn) {
+          micBtn.classList.remove('on');
+          micBtn.setAttribute('aria-pressed', 'false');
+        }
+      };
+      const setBusy = (on) => {
+        sending = on;
+        if (sendBtn) sendBtn.disabled = on;
+        if (doneBtn) doneBtn.disabled = on;
+        if (micBtn) micBtn.disabled = on;
+      };
+      const sync = () => {
+        if (gone) return;
+        const active = replyApprovalOf(s);
+        if (!active) {
+          if (activeId !== null) {
+            stopSpeech(true);
+            activeId = null;
+            micBtn = field = sendBtn = doneBtn = null;
+            box.hidden = true;
+            box.replaceChildren();
+          }
+          return;
+        }
+        if (active.id === activeId) return;
+        stopSpeech(true);
+        activeId = active.id;
+        sending = false;
+        const head = h('div', 'ag-reply-head', h('span', 'ag-reply-dot'), h('span', null, tp('Waiting for your reply')));
+        field = h('textarea', 'ag-reply-field');
+        field.rows = 2;
+        field.placeholder = t('panel.answerCustom');
+        field.setAttribute('aria-label', t('panel.answerCustom'));
+        const rowKids = [field];
+        if (canListen()) {
+          micBtn = h('button', 'ag-reply-mic', icon('mic'));
+          micBtn.type = 'button';
+          micBtn.setAttribute('aria-label', t('panel.dictate'));
+          micBtn.setAttribute('aria-pressed', 'false');
+          micBtn.addEventListener('click', () => {
+            haptic();
+            if (sending || !canListen()) return;
+            if (speechSession) { try { bridge.stopListening(speechSession); } catch (_) {} return; }
+            if (!bridge.canListen()) { toast(t('w.dictate.unavailable'), 'err'); return; }
+            stopNotifyVoice();
+            const cur = field.value.trim();
+            speechBase = cur ? cur + ' ' : '';
+            const sid = bridge.listen(LOCALE || '', false) || 0;
+            if (!sid) return;
+            speechSession = sid;
+            micBtn.classList.add('on');
+            micBtn.setAttribute('aria-pressed', 'true');
+            const targetId = active.id;
+            const targetField = field;
+            dictationSessions.set(sid, (kind, text, utteranceId) => {
+              if (gone || activeId !== targetId || utteranceId !== speechSession) return;
+              if (kind === 'partial') {
+                if (typeof text === 'string') targetField.value = speechBase + text;
+              } else if (kind === 'final') {
+                stopSpeech(false);
+                if (typeof text === 'string' && text.trim()) {
+                  targetField.value = speechBase + text.trim();
+                  targetField.focus();
+                }
+              } else if (kind === 'error') {
+                stopSpeech(false);
+                if (text !== 'cancelled') toast(t(dictationErrors[text] || 'w.dictate.noMatch'), 'err');
+              }
+            });
+          });
+          rowKids.push(micBtn);
+        } else {
+          micBtn = null;
+        }
+        const row = h('div', 'ag-reply-row', ...rowKids);
+        doneBtn = h('button', 'ag-reply-done', t('panel.done'));
+        doneBtn.type = 'button';
+        sendBtn = h('button', 'ag-reply-send', t('panel.answerSend'));
+        sendBtn.type = 'button';
+        const doSend = async () => {
+          const text = field.value.trim();
+          if (sending || !text || activeId !== active.id) return;
+          stopSpeech(true);
+          setBusy(true);
+          const ok = await decideApproval(active.id, 'answer', text, text);
+          if (gone || activeId !== active.id) return;
+          setBusy(false);
+          if (ok) { field.value = ''; sync(); }
+        };
+        const doDone = async () => {
+          if (sending || activeId !== active.id) return;
+          stopSpeech(true);
+          setBusy(true);
+          const ok = await decideApproval(active.id, 'skip');
+          if (gone || activeId !== active.id) return;
+          if (ok) sync();
+          else setBusy(false);
+        };
+        sendBtn.addEventListener('click', doSend);
+        doneBtn.addEventListener('click', doDone);
+        field.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doSend(); }
+        });
+        box.replaceChildren(head, h('div', 'ag-reply-bar', row, h('div', 'ag-reply-actions', doneBtn, sendBtn)));
+        box.hidden = false;
+      };
+      sync();
+      const timer = setInterval(sync, 500);
+      return () => { gone = true; clearInterval(timer); stopSpeech(true); };
+    };
     const openDetails = (s) => {
       haptic();
       if (openDetail) { const prev = openDetail; openDetail = null; prev.dismiss(); }
       const backdrop = h('div', 'session-backdrop');
       const panel = h('div', 'session-panel');
+      panel.dataset.tool = s.tool || '';
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-modal', 'true');
       const title = h('h2', null, titleOf(s));
       const close = h('button', 'session-close', icon('x'));
       close.setAttribute('aria-label', tp('Close session details'));
       let stopConversation = () => {};
+      let stopReply = () => {};
       let stopUsage = () => {}; // the usage block's frame follower, stopped with the panel
       const onKey = (e) => { if (e.key === 'Escape') dismiss(); };
-      const dismiss = () => { stopConversation(); stopUsage(); backdrop.remove(); document.removeEventListener('keydown', onKey); if (openDetail && openDetail.dismiss === dismiss) openDetail = null; };
+      const dismiss = () => { stopConversation(); stopReply(); stopUsage(); backdrop.remove(); document.removeEventListener('keydown', onKey); if (openDetail && openDetail.dismiss === dismiss) openDetail = null; };
       close.addEventListener('click', dismiss);
       backdrop.addEventListener('click', (e) => { if (e.target === backdrop) dismiss(); });
       panel.append(h('div', 'session-panel-head', h('span', null, toolIcon(s.tool), ' ', toolTitle(s.tool)), close), title);
@@ -2197,7 +2328,8 @@ W.sessions = {
         panel.append(list);
       }
       if (s.tool === 'kiro' && s.credits != null) panel.append(h('p', 'session-note', tp('Credits are for this session; the plan\'s usage is on the AI quotas widget.')));
-      if (s.tool === 'claude' || s.tool === 'kiro' || s.tool === 'opencode' || s.tool === 'dsh') stopConversation = conversationSection(panel, s);
+      if (s.tool === 'claude' || s.tool === 'kiro' || s.tool === 'opencode' || s.tool === 'dsh' || s.tool === 'antigravity') stopConversation = conversationSection(panel, s);
+      stopReply = replySection(panel, s);
       // The OpenCode chat field lives in this panel, only while the switch is on, and always targets THIS
       // session's id (no fallback). The native bridge only; the reply appears in the conversation above on
       // its own poll, so nothing here needs to refresh it.
@@ -2454,13 +2586,16 @@ W.sessions = {
         }
         // The click handler captures the whole session, including fields shown only in the details.
         const now = clockNow();
-        const entries = shown.map((s) => ({
-          s, age: shortDur(now - s.since), reason: waitingReason(s),
-          prog: s.tool === 'workbuddy' ? D.work?.progress?.[s.id] : null,
-        }));
+        const entries = shown.map((s) => {
+          const reply = replyApprovalOf(s);
+          return {
+            s, age: shortDur(now - s.since), reason: waitingReason(s), replyId: reply?.id || null,
+            prog: s.tool === 'workbuddy' ? D.work?.progress?.[s.id] : null,
+          };
+        });
         const key = JSON.stringify([entries, detail, bothEditions, emptyText]);
         if (key === rowsKey) return;
-        const rows = entries.length ? entries.map(({ s, age, reason, prog }) => {
+        const rows = entries.length ? entries.map(({ s, age, reason, replyId, prog }) => {
           // a stale row is one the agent itself judged not recent (WorkBuddy's flag, judged on the
           // computer's clock — the phone never compares its own clock to the computer's): it dims
           // and gets the badge, because the dot it shows is only as fresh as the feed. Other tools
@@ -2480,7 +2615,7 @@ W.sessions = {
             prog.steps.map((st) => h('span', 'sess-step ' + st.status,
               h('span', 'sess-step-mark', st.status === 'completed' ? '✓' : st.status === 'in_progress' ? '◌' : '○'),
               h('span', 'sess-step-subject', st.subject || '—')))) : null;
-          const row = h('button', 'sess ' + s.status + (stale ? ' stale' : ''),
+          const row = h('button', 'sess ' + s.status + (stale ? ' stale' : '') + (replyId ? ' reply-ready' : ''),
             h('span', 'st'), h('span', 'tl ' + s.tool, toolIcon(s.tool)),
             // inside the name's column, so the bar and the list sit under the meta line across its width
             h('span', 'sess-main', h('span', 'nm', titleOf(s)), h('span', 'sess-meta', [
@@ -2492,6 +2627,7 @@ W.sessions = {
                 + (prog.current && (detail !== 'full' || !prog.steps?.some((st) => st.status === 'in_progress')) ? ' · ' + prog.current : '') : '',
             ].filter(Boolean).join(' · ')), bar, list),
             h('span', 'ds', age),
+            replyId ? h('span', 'reply-badge', tp('Reply')) : null,
             stale ? h('span', 'stale-badge', tp('stale')) : null);
           // Each edition's chat wears its badge where the stale badge sits, in the
           // edition's own colour (Global blue, CN red): with both editions running,

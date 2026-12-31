@@ -1705,9 +1705,10 @@ body.solo #general > h2, body.solo #general > .lead { display: none; }
 
       <div class="card" data-status="antigravity.sessions" data-area="ai">
         <h3 data-i18n="s.antigravity.title">Antigravity sessions</h3>
-        <p class="hint" style="margin:0 0 12px" data-i18n="s.antigravity.hint">Show recent Antigravity chats on the AI sessions widget (off by default). Only step metadata and token counters are kept; prompts, replies and tool arguments are never shown, stored or sent.</p>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.antigravity.hint">Show recent Antigravity chats on the AI sessions widget (off by default). Only step metadata and token counters are kept; prompts, replies and tool arguments are never shown, stored or sent unless Show the conversation on the phone is also on.</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="antigravity.sessions" aria-labelledby="antigravitySessionsLabel"><span></span></label> <span id="antigravitySessionsLabel" data-i18n="s.antigravity.sessions">Show Antigravity sessions</span></div>
         <label class="check"><input type="checkbox" data-bind="antigravity.shareSessionTitles"> <span data-i18n="s.antigravity.shareSessionTitles">Show Antigravity chat titles on the phone (Antigravity draws them from the conversation)</span></label>
+        <label class="check"><input type="checkbox" data-bind="antigravity.shareConversation"> <span data-i18n="s.antigravity.shareConversation">Show the conversation on the phone (tap an Antigravity session to see its recent messages and steps; these are your prompts and Antigravity's replies, sent only to your phone)</span></label>
       </div>
 
       <div class="card" data-status="vibe.sessions" data-area="ai">
@@ -1948,8 +1949,9 @@ codex</pre>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="gentleShell.phoneApprovals" aria-labelledby="gentleShellAskOnPhoneLabel"><span></span></label> <span id="gentleShellAskOnPhoneLabel" data-i18n="s.gentleShell.askOnPhone">Ask on the phone for Gentle Shell</span></div>
 
         <div class="row" style="margin:14px 0 8px"><b style="min-width:92px">Antigravity</b><button class="btn" id="antigravityHookBtn" data-i18n="s.claude.installHook">Install hook</button><span class="hint" id="antigravityHookState"></span></div>
-        <p class="hint" style="margin:-2px 0 12px" data-i18n="s.antigravity.approvalsHint">Antigravity's PreToolUse hook runs before shell commands, file writes/edits, MCP calls and browser actions. While a phone is connected, each one waits for Allow or Deny there; without a phone, or with no answer, Antigravity falls back to its own prompt. Install hook merges one phonebox-approvals entry into ~/.gemini/config/hooks.json (backing up the existing file first); Remove hook removes only that entry.</p>
+        <p class="hint" style="margin:-2px 0 12px" data-i18n="s.antigravity.approvalsHint">Antigravity's PreToolUse hook runs before shell commands, file writes/edits, MCP calls and browser actions; PostToolUse clears a waiting card once the call proceeds; and Stop lets you reply from the phone when a turn finishes. While a phone is connected, each prompt waits there; without a phone or answer, PreToolUse falls back to Antigravity's prompt and Stop lets the turn end. Install hook merges one phonebox-approvals entry into ~/.gemini/config/hooks.json (backing up the existing file first); Remove hook removes only that entry.</p>
         <div class="row" style="margin-bottom:8px"><label class="switch"><input type="checkbox" data-bind="antigravity.phoneApprovals" aria-labelledby="antigravityAskOnPhoneLabel"><span></span></label> <span id="antigravityAskOnPhoneLabel" data-i18n="s.antigravity.askOnPhone">Ask on the phone for Antigravity</span></div>
+        <label class="check"><input type="checkbox" data-bind="antigravity.replyOnStop"> <span data-i18n="s.antigravity.replyOnStop">Reply from the phone when Antigravity finishes a turn. A reply is an instruction Antigravity acts on, as if you typed it in chat. Save and install (or re-install) the Antigravity hook above. The session waits until you answer, tap Done, or the time runs out (Hide only minimizes the card into the green session row).</span></label>
       </div>
 
       <div class="card" data-area="ai" data-search-i18n="s.quotas.activeHours">
@@ -11447,7 +11449,7 @@ function fillDefaults() {
   cfg.pi = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.pi };
   cfg.vibe = { sessions: false, shareSessionTitles: false, phoneApprovals: false, timeoutSec: 90, ...cfg.vibe };
   cfg.gentleShell = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.gentleShell };
-  cfg.antigravity = { sessions: false, shareSessionTitles: false, phoneApprovals: false, ...cfg.antigravity };
+  cfg.antigravity = { sessions: false, shareSessionTitles: false, shareConversation: false, phoneApprovals: false, replyOnStop: false, ...cfg.antigravity };
 }
 
 const sameSettingsValue = (a, b) => JSON.stringify(a) === JSON.stringify(b);

@@ -17,6 +17,7 @@ import { newYearFireworks } from './fireworks.js';
 import { showFinishCard, closeTopFinishCard } from './finish-card.js';
 import { watchOtherPcs } from './other-pcs.js';
 import { notifyVoice, stopNotifyVoice } from './notify-voice.js';
+import { dictationErrors, dictationSessions } from './widgets/dictation-session.js';
 import { activeQuotaWindow } from './quota-active-hours.js';
 import { cached } from './widgets/helpers.js';
 import './widgets/basic.js';
@@ -3165,11 +3166,74 @@ function stillOpen(items) {
 let agentOffset = 0;
 const approvalNow = () => Date.now() + agentOffset;
 
+// Reply cards minimized with Hide stay in approvals (for the green session row) without blocking other cards.
+const minimizedReplies = new Set();
+const currentApproval = () => approvals.find((x) => !(x.reply && minimizedReplies.has(x.id))) || null;
+const canDictate = () => !!(bridge && bridge.listen && bridge.canListen);
+
+let apSpeechSession = 0;
+let apSpeechBase = '';
+let apSpeechApprovalId = null;
+
+function stopApprovalSpeech(cancel = true) {
+  const mic = $('apCustomMic');
+  if (apSpeechSession) {
+    const id = apSpeechSession;
+    apSpeechSession = 0;
+    apSpeechApprovalId = null;
+    dictationSessions.delete(id);
+    if (cancel) { try { bridge?.cancelListening?.(id); } catch (_) {} }
+  }
+  if (mic) {
+    mic.classList.remove('on');
+    mic.setAttribute('aria-pressed', 'false');
+  }
+}
+
+function toggleApprovalSpeech() {
+  haptic();
+  if (!canDictate()) return;
+  if (apSpeechSession) { try { bridge.stopListening(apSpeechSession); } catch (_) {} return; }
+  if (!bridge.canListen()) { toast(t('w.dictate.unavailable'), 'err'); return; }
+  const a = currentApproval();
+  if (!a || a.kind !== 'question' || !a.custom || submitting.has(a.id)) return;
+  stopNotifyVoice();
+  const input = $('apCustomText');
+  const cur = input.value.trim();
+  apSpeechBase = cur ? cur + ' ' : '';
+  apSpeechApprovalId = a.id;
+  const sid = bridge.listen(LOCALE || '', false) || 0;
+  if (!sid) { apSpeechApprovalId = null; return; }
+  apSpeechSession = sid;
+  const mic = $('apCustomMic');
+  mic.classList.add('on');
+  mic.setAttribute('aria-pressed', 'true');
+  dictationSessions.set(sid, (kind, text, utteranceId) => {
+    if (utteranceId !== apSpeechSession) return;
+    if (kind === 'partial') {
+      if (typeof text === 'string' && approvalShown === apSpeechApprovalId) input.value = apSpeechBase + text;
+    } else if (kind === 'final') {
+      const doneId = apSpeechApprovalId;
+      stopApprovalSpeech(false);
+      if (typeof text === 'string' && text.trim() && doneId && approvalShown === doneId) {
+        input.value = apSpeechBase + text.trim();
+        input.focus();
+      }
+    } else if (kind === 'error') {
+      stopApprovalSpeech(false);
+      if (text !== 'cancelled') toast(t(dictationErrors[text] || 'w.dictate.noMatch'), 'err');
+    }
+  });
+}
+
+const approvalKey = (list) => list.map((x) => `${x.id}:${x.reply ? '1' : '0'}`).join('|');
+
 let approvalBusy = false;
 
 export async function loadApprovals() {
   if (PREVIEW || approvalBusy) return; // a slow answer must not stack up with the next tick
   approvalBusy = true;
+  let changed = false;
   try {
     // api() gives up after 2.5s by default: plenty for a tap, too little for a list request on a phone that
     // dozes, and the abort then looked exactly like a broken connection.
@@ -3177,10 +3241,14 @@ export async function loadApprovals() {
     // response's now is stamped on the agent somewhere in between, so
     // comparing it against the receive time alone would blame the whole
     // round trip on the phone's clock.
+    const prevKey = approvalKey(approvals);
     const sentAt = Date.now();
     const res = await api('/approvals', 'GET', 8000);
     if (typeof res.now === 'number') agentOffset = res.now - (sentAt + Date.now()) / 2;
     approvals = stillOpen(res.items || []);
+    const openIds = new Set(approvals.map((x) => x.id));
+    for (const id of minimizedReplies) if (!openIds.has(id)) minimizedReplies.delete(id);
+    changed = approvalKey(approvals) !== prevKey;
   } catch (e) {
     const msg = (e && e.message) || String(e);
     // Logged, never shown. The boot panel is for faults that need a new build; a list request that fails is
@@ -3190,15 +3258,17 @@ export async function loadApprovals() {
     return;
   } finally { approvalBusy = false; }
   renderApproval();
+  if (changed) emit('work');
 }
 
 // Whether the approval card's detail is fully shown; the clamp resets with every new card.
 let detailExpanded = false;
 
 export function renderApproval() {
-  const a = approvals[0];
+  const a = currentApproval();
   const box = $('approval');
   if (!a) {
+    stopApprovalSpeech(true);
     if (approvalShown !== null) {
       $('apDesc').textContent = $('apDetail').textContent = '';
       $('apChoices').replaceChildren();
@@ -3212,6 +3282,7 @@ export function renderApproval() {
   }
   const next = approvalShown !== a.id;
   if (next) {
+    stopApprovalSpeech(true);
     approvalShown = a.id;
     // a high-risk card opens with the full command on screen: the
     // truncated text is exactly where a dangerous tail would hide
@@ -3227,7 +3298,7 @@ export function renderApproval() {
     buzz('0,120,80,120,80,240');
     // A prompt whose answer is still in flight comes back locked: it can be shown again while its own post runs.
     // The Send button and the typed draft belong to the previous question: this one starts clean.
-    $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = submitting.has(a.id);
+    $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = $('apCustomMic').disabled = submitting.has(a.id);
     $('apCustomText').value = '';
     renderChoices(a);
     // Allow always saves for the whole project: give the thumb ten seconds (as configured) before
@@ -3250,6 +3321,7 @@ export function renderApproval() {
   // A reply card with choices sends the answer on tap, so dismissing it skips the question.
   // A finished Claude Code turn has no choices and keeps Done to end the turn early.
   const reply = asking && !!a.reply;
+  $('apReplyHide').hidden = !reply;
   $('apSkip').hidden = !asking || (!reply && (options.length > 0 || !!a.custom));
   // the key too, so a language change while the card is up keeps the right label
   $('apSkip').dataset.i18n = !reply ? 'panel.gotIt' : options.length > 0 ? 's.guide.skip' : 'panel.done';
@@ -3258,15 +3330,25 @@ export function renderApproval() {
   // such answer and keep their two buttons. Three buttons are tighter: the countdown steps aside while the third shows.
   $('apAlways').hidden = asking || !a.always;
   box.classList.toggle('with-always', !asking && !!a.always);
+  box.classList.toggle('with-reply', reply);
   // only answer buttons push the question aside: a card with just a text field (a reply card, a typed answer) keeps the
   // question filling the card, with the field and the buttons below it (#1254)
   box.classList.toggle('with-choices', options.length > 0);
   $('apChoices').hidden = options.length === 0;
-  $('apCustom').hidden = !(asking && a.custom);
-  if (asking && a.custom) $('apCustomText').placeholder = t('panel.answerCustom');
+  const customShown = asking && !!a.custom;
+  $('apCustom').hidden = !customShown;
+  const mic = $('apCustomMic');
+  if (!mic.firstChild) mic.replaceChildren(icon('mic'));
+  mic.setAttribute('aria-label', t('panel.dictate'));
+  if (!mic.hasAttribute('aria-pressed')) mic.setAttribute('aria-pressed', 'false');
+  mic.hidden = !(customShown && canDictate());
+  mic.disabled = submitting.has(a.id);
+  if (!customShown) stopApprovalSpeech(true);
+  if (customShown) $('apCustomText').placeholder = t('panel.answerCustom');
   const source = a.source || 'AI agent';
-  const sourceKind = /opencode/i.test(source) ? 'opencode' : /codex/i.test(source) ? 'codex' : /claude/i.test(source) ? 'claude' : /vibe/i.test(source) ? 'vibe' : /workbuddy/i.test(source) ? 'workbuddy' : 'agent';
+  const sourceKind = /antigravity/i.test(source) ? 'antigravity' : /opencode/i.test(source) ? 'opencode' : /codex/i.test(source) ? 'codex' : /claude/i.test(source) ? 'claude' : /vibe/i.test(source) ? 'vibe' : /workbuddy/i.test(source) ? 'workbuddy' : 'agent';
   $('apLogo').replaceChildren(sourceKind === 'codex' || sourceKind === 'claude' ? providerLogo(Q_STYLE[sourceKind])
+    : sourceKind === 'antigravity' ? (Q_STYLE.antigravity?.logo || '✦')
     : sourceKind === 'opencode' ? '◈' : sourceKind === 'vibe' ? '✦' : sourceKind === 'workbuddy' ? '❖' : '◆');
   $('apLogo').className = `ap-logo ${sourceKind}`;
   // Claude Code on another machine: the machine's name (from the key it asked with, set on the PC) and a remote mark,
@@ -3280,7 +3362,8 @@ export function renderApproval() {
   $('apCwd').textContent = (a.cwd || '').length > 140 ? '…' + a.cwd.slice(-139) : (a.cwd || '');
   $('apCwd').title = a.cwd || '';
   $('apContextSep').hidden = !(a.cwd && (a.project || a.session));
-  $('apCount').textContent = approvals.length > 1 ? t('panel.oneOfN', { n: approvals.length }) : '';
+  const visCount = approvals.filter((x) => !(x.reply && minimizedReplies.has(x.id))).length;
+  $('apCount').textContent = visCount > 1 ? t('panel.oneOfN', { n: visCount }) : '';
   $('apTool').textContent = a.tool;
   $('apDesc').textContent = a.description || '';
   // the agent judged this a high-risk write; the card says so before any
@@ -3397,8 +3480,9 @@ function startAlwaysCountdown(seconds) {
     stopAlwaysCountdown();
     // an expired card stays locked: the card's own countdown has locked the
     // decisions, and this one must not re-enable its button after that
-    if (approvals[0] && approvals[0].expiresAt <= approvalNow()) return;
-    if (approvalShown === id && approvals[0] && approvals[0].id === id && !submitting.has(id)) {
+    const cur = currentApproval();
+    if (cur && cur.expiresAt <= approvalNow()) return;
+    if (approvalShown === id && cur && cur.id === id && !submitting.has(id)) {
       b.disabled = false;
       b.textContent = t('panel.allowAlways');
     }
@@ -3410,7 +3494,7 @@ function stopAlwaysCountdown() {
 }
 
 export function tickApproval() {
-  const a = approvals[0];
+  const a = currentApproval();
   if (!a || $('approval').hidden) return;
   const left = a.expiresAt - approvalNow();
   // the seconds left on the card as mm:ss while the countdown runs; a prompt
@@ -3436,7 +3520,7 @@ export function tickApproval() {
     const expiredId = a.id;
     setTimeout(() => {
       const i = approvals.findIndex((x) => x.id === expiredId && x.expiresAt <= approvalNow());
-      if (i >= 0) { approvals.splice(i, 1); renderApproval(); }
+      if (i >= 0) { approvals.splice(i, 1); minimizedReplies.delete(expiredId); renderApproval(); emit('work'); }
     }, 3000);
   }
 }
@@ -3450,7 +3534,8 @@ function lockedCard() {
 }
 
 function lockApprovalCard() {
-  $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = true;
+  stopApprovalSpeech(true);
+  $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = $('apCustomMic').disabled = true;
   document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = true; });
 }
 
@@ -3461,13 +3546,17 @@ function lockApprovalCard() {
 // not while the computer can't be reached: setOnline(true) asks again at once, and each failed ask costs connections (#1291)
 setInterval(() => { if (!PREVIEW && !idle() && online !== false) loadApprovals(); }, 5000);
 
-export async function decide(decision, value, label) {
-  const a = approvals[0];
-  if (!a || submitting.has(a.id)) return;
+export async function decideApproval(id, decision, value, label) {
+  const a = approvals.find((x) => x.id === id);
+  if (!a || submitting.has(a.id)) return false;
+  const onCard = approvalShown === a.id;
+  if (onCard) stopApprovalSpeech(true);
   haptic();
   submitting.add(a.id);
-  $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = true;
-  document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = true; });
+  if (onCard) {
+    $('apAllow').disabled = $('apDeny').disabled = $('apAlways').disabled = $('apSkip').disabled = $('apCustomSend').disabled = $('apCustomMic').disabled = true;
+    document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = true; });
+  }
   let accepted = false;
   try {
     // an answer carries its value as a second parameter; allow / always / deny / skip are plain flags
@@ -3486,7 +3575,8 @@ export async function decide(decision, value, label) {
     // moved on to another approval while this one was in flight, and unlocking that one would let a second
     // answer go out for a prompt whose own post is still running. Allow always stays locked while its own
     // countdown for this card is still running — a failed post does not arm it early.
-    if (approvals[0] && approvals[0].id === a.id) {
+    const cur = currentApproval();
+    if (cur && cur.id === a.id) {
       const stillCounting = approvalShown === a.id && alwaysCountdown !== null;
       clearConfirmAllow();
       // an expired card stays dark: the agent refuses its answers, so
@@ -3494,31 +3584,41 @@ export async function decide(decision, value, label) {
       // schedules its own exit: tickApproval skips locked cards, so
       // without this the dark card would sit here until the next
       // successful list request lets it go.
-      if (approvals[0].expiresAt <= approvalNow()) {
+      if (cur.expiresAt <= approvalNow()) {
         const expiredId = a.id;
         setTimeout(() => {
           const i = approvals.findIndex((x) => x.id === expiredId && x.expiresAt <= approvalNow());
-          if (i >= 0) { approvals.splice(i, 1); renderApproval(); }
+          if (i >= 0) { approvals.splice(i, 1); minimizedReplies.delete(expiredId); renderApproval(); emit('work'); }
         }, 3000);
-        return;
+        return false;
       }
-      $('apAllow').disabled = $('apDeny').disabled = $('apSkip').disabled = $('apCustomSend').disabled = false;
+      $('apAllow').disabled = $('apDeny').disabled = $('apSkip').disabled = $('apCustomSend').disabled = $('apCustomMic').disabled = false;
       $('apAllow').textContent = t('panel.allow');
       $('apAlways').disabled = stillCounting;
       document.querySelectorAll('#apChoices .ap-opt').forEach((b) => { b.disabled = false; });
     }
-    return;
+    return false;
   }
   // The typed draft is cleared only while this card is still the one on screen: a late success (the post landed
   // after the user had moved on) must not wipe the next question's draft. A card change clears it in renderApproval.
-  if (decision === 'answer' && approvals[0] && approvals[0].id === a.id) $('apCustomText').value = '';
+  const cur = currentApproval();
+  if (decision === 'answer' && cur && cur.id === a.id) $('apCustomText').value = '';
   // the armed confirm belongs to the card on screen too: a late success must not cancel
   // the next card's timer and leave it armed with no way to fire
   if (approvalShown === a.id) clearConfirmAllow();
   answered.add(a.id);
   if (answered.size > answeredCap) answered.delete(answered.values().next().value);
+  minimizedReplies.delete(a.id);
   approvals = approvals.filter((x) => x.id !== a.id);
   renderApproval();
+  emit('work');
+  return true;
+}
+
+export async function decide(decision, value, label) {
+  const a = currentApproval();
+  if (!a) return false;
+  return decideApproval(a.id, decision, value, label);
 }
 // A high-risk write (judged by the agent, the card only carries the flag) does
 // not allow on the first tap: the tapped control becomes a "tap again to
@@ -3561,7 +3661,7 @@ let armedAt = 0;
 // tapped button on the first tap, and the second tap (after the pause)
 // sends the decision. Decisions that are not held back pass straight through.
 function confirmGate(btnId, decision) {
-  const a = approvals[0];
+  const a = currentApproval();
   // display.confirmHighRiskSecondTap (on by default): off skips only this gate; banner and countdown stay
   const risk = a && (a.kind === 'permission' || !a.kind) && !!a.highRisk
     && cfg.display?.confirmHighRiskSecondTap !== false;
@@ -3588,7 +3688,7 @@ function confirmGate(btnId, decision) {
 // the choice, the second one answers. A refusal (deny / cancel_turn) and an
 // ordinary question's answers are never held back.
 function confirmGateChoice(btn, o) {
-  const a = approvals[0];
+  const a = currentApproval();
   const gated = a && !!a.highRisk && /^approve/.test(o.value || '')
     && cfg.display?.confirmHighRiskSecondTap !== false;
   if (!gated) { decide('answer', o.value, o.label || o.value); return; }
@@ -3610,6 +3710,15 @@ function confirmGateChoice(btn, o) {
 $('apAllow').addEventListener('click', () => confirmGate('apAllow', 'allow'));
 $('apAlways').addEventListener('click', () => confirmGate('apAlways', 'always'));
 $('apDeny').addEventListener('click', () => decide('deny'));
+$('apReplyHide').addEventListener('click', () => {
+  const a = currentApproval();
+  if (!a || !a.reply) return;
+  haptic();
+  stopApprovalSpeech(true);
+  minimizedReplies.add(a.id);
+  renderApproval();
+  emit('work');
+});
 $('apSkip').addEventListener('click', () => decide('skip'));
 // Expanding the detail only re-renders with what the card already carries.
 $('apDetailToggle').addEventListener('click', () => { detailExpanded = !detailExpanded; haptic(); renderApproval(); });
@@ -3618,6 +3727,7 @@ function sendCustomAnswer() {
   const v = $('apCustomText').value.trim();
   if (v) decide('answer', v, v);
 }
+$('apCustomMic').addEventListener('click', toggleApprovalSpeech);
 $('apCustomSend').addEventListener('click', sendCustomAnswer);
 $('apCustomText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); sendCustomAnswer(); } });
 
@@ -7019,7 +7129,7 @@ export async function poll() {
 // ticks of 250 ms (N = 2 is a half-second on, a half-second off). It only moves while something that pulses is on screen
 // (every page is mounted, side by side, and a stack keeps its other cards in place at opacity 0, so being in the page is not enough), and the
 // tick above is skipped when the panel is not visible or the night screen is up.
-const PULSING = '.sess.busy, .sess.shell, .sess.waiting, .obs-pill.on, .w-onair.on, .dc-mic.on, .radio-card.is-playing, .ls-dot.on, .cam-live.on';
+const PULSING = '.sess.busy, .sess.shell, .sess.waiting, .sess.reply-ready, .obs-pill.on, .w-onair.on, .dc-mic.on, .ap-mic.on, .ag-reply-mic.on, .radio-card.is-playing, .ls-dot.on, .cam-live.on';
 // a sub page that is closed (and the pages under one that is open) keeps its place at the pager's edge, only hidden
 export const pulseShown = (el) => { if (el.closest('.stack-item:not(.active), .page.sub-page:not(.sub-on), #pager.sub-open > .page:not(.sub-on)')) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.bottom > 0 && r.top < innerHeight; };
 let beatN = 0;
