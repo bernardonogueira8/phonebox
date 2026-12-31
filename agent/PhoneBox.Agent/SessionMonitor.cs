@@ -250,12 +250,18 @@ public sealed partial class SessionMonitor(ILogger<SessionMonitor> log, ConfigSt
             // Antigravity sessions are off until Settings › General › Antigravity sessions is enabled.
             if (config?.Get().Antigravity.Sessions == true)
             {
-                try { list.AddRange(ReadAntigravity(titles: config!.Get().Antigravity.ShareSessionTitles)); }
+                var agy = new List<AgentSession>();
+                try { agy.AddRange(ReadAntigravity(titles: config!.Get().Antigravity.ShareSessionTitles)); }
                 catch (Exception ex) { log.LogDebug("antigravity sessions: {Msg}", ex.Message); }
+                list.AddRange(agy);
+                AntigravityTranscript.Trim(
+                    agy.Where(s => s.Id.StartsWith("antigravity:", StringComparison.Ordinal)).Select(s => s.Id["antigravity:".Length..]),
+                    config?.Get().Antigravity.ShareConversation == true);
             }
             else
             {
                 ClearAntigravityCache();
+                AntigravityTranscript.Trim([], false);
             }
             // Vibe sessions are off until Settings › General › Vibe sessions is enabled.
             if (config?.Get().Vibe.Sessions == true)

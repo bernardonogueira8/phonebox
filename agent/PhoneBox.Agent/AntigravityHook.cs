@@ -15,7 +15,10 @@ namespace PhoneBox.Agent;
 public static class AntigravityHook
 {
     public const string Endpoint = "/api/hooks/antigravity/permission";
+    public const string StopEndpoint = "/api/hooks/antigravity/stop";
+    public const string ContinuedEndpoint = "/api/hooks/antigravity/continued";
     public const string HookKey = "phonebox-approvals";
+    internal const string ReplyTitle = "Antigravity finished: reply";
     internal const string DefaultMatcher = "run_command|write_file|edit_file|call_mcp_tool|mcp_.*|browser_.*|manage_task|schedule";
 
     private static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -55,6 +58,83 @@ public static class AntigravityHook
     };
 
     /// <summary>
+    /// Stop hook: with Reply from the phone on, the end of an idle Antigravity turn becomes a card with a text field
+    /// on the phone. A typed reply goes back as {"decision":"continue","reason":…}. No reply (off, not idle, Done,
+    /// timeout, or any error) returns null so Antigravity stops as usual.
+    /// </summary>
+    public static async Task<object?> HandleStopAsync(JsonElement input, ConfigStore cfg, ApprovalStore approvals,
+        SessionMonitor? sessions, CancellationToken aborted, string? homeDir = null)
+    {
+        var settings = cfg.Get();
+        if (!settings.Antigravity.ReplyOnStop) return null;
+        if (input.ValueKind != JsonValueKind.Object) return null;
+        if (Str(input, "hookEventName") != "Stop") return null;
+        if (Str(input, "conversationId") is not { Length: > 0 } conversationId || string.IsNullOrWhiteSpace(conversationId)) return null;
+        if (!input.TryGetProperty("fullyIdle", out var idleProp) || idleProp.ValueKind != JsonValueKind.True) return null;
+        if (Str(input, "terminationReason") != "NO_TOOL_CALL") return null;
+        if (settings.Claude.OnlyWhenAway && Idle.Seconds() < 60)
+        {
+            approvals.Skipped("Antigravity", "the computer is in use (Only when I am away)");
+            return null;
+        }
+
+        approvals.Withdraw("Antigravity", conversationId, exceptTool: ReplyTitle);
+
+        var cwd = ExtractCwd(input);
+        var session = sessions?.Snapshot().FirstOrDefault(s => s.Id == "antigravity:" + conversationId);
+        var untitledProject = !string.IsNullOrWhiteSpace(session?.Project) ? session.Project
+            : ApprovalApi.FolderName(cwd) ?? "";
+        var project = session?.Title is { Length: > 0 } title ? title
+            : !string.IsNullOrWhiteSpace(untitledProject) ? untitledProject
+            : ClaudeHook.ProjectName(cwd, homeDir);
+        if (string.IsNullOrWhiteSpace(project)) project = "Antigravity";
+
+        var last = settings.Antigravity.ShareConversation
+            ? AntigravityTranscript.ReadLastAssistantMessage(conversationId, homeDir)
+            : null;
+        var detail = last is { Length: > 0 }
+            ? last
+            : "Antigravity finished its turn. Type or dictate what it should do next, or tap Done.";
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var shownCwd = cwd.Length <= 1000 ? cwd : "…" + cwd[^999..];
+        var a = new Approval(
+            Id: ApprovalStore.NewId(),
+            Source: "Antigravity",
+            Session: conversationId,
+            Project: project,
+            Cwd: shownCwd,
+            Tool: ReplyTitle,
+            Detail: detail,
+            Description: null,
+            CreatedAt: now,
+            ExpiresAt: now + Math.Clamp(settings.Claude.TimeoutSec, 10, 3600) * 1000L,
+            Kind: "question",
+            Custom: true,
+            Reply: true,
+            UntitledProject: untitledProject.Length > 0 ? untitledProject : null);
+        var answer = await approvals.AskAsync(a, aborted);
+        return answer is { Length: > 0 } ? new { decision = "continue", reason = answer } : null;
+    }
+
+    /// <summary>
+    /// PostToolUse hook: when a tool runs, any pending non-reply approval card for this conversation was already
+    /// handled on the computer and can be withdrawn from the phone (reply cards stay).
+    /// </summary>
+    public static int Continued(JsonElement input, ApprovalStore approvals)
+    {
+        if (input.ValueKind != JsonValueKind.Object || Str(input, "hookEventName") != "PostToolUse") return 0;
+        var conversationId = Str(input, "conversationId") ?? "";
+        if (conversationId.Length == 0) return 0;
+        return approvals.Withdraw("Antigravity", conversationId, exceptTool: ReplyTitle);
+    }
+
+    private static string ExtractCwd(JsonElement input) =>
+        (Str(input, "cwd") is { Length: > 0 } c ? c
+            : input.TryGetProperty("workspacePaths", out var roots) && roots.ValueKind == JsonValueKind.Array
+              && roots.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.String } first ? first.GetString() ?? "" : "").Trim();
+
+    /// <summary>
     /// Translates an Antigravity PreToolUse stdin payload into the PermissionRequest shape the shared approval flow
     /// reads (tool_name, tool_input, cwd, session_id). Never reads or forwards lastUserInput or transcriptPath.
     /// Returns null on any missing or unrecognized shape so the hook fails open.
@@ -66,9 +146,7 @@ public static class AntigravityHook
         if (!input.TryGetProperty("toolCall", out var toolCall) || toolCall.ValueKind != JsonValueKind.Object) return null;
         if (Str(toolCall, "name") is not { Length: > 0 } name) return null;
 
-        var cwd = Str(input, "cwd") is { Length: > 0 } c ? c
-            : input.TryGetProperty("workspacePaths", out var roots) && roots.ValueKind == JsonValueKind.Array
-              && roots.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.String } first ? first.GetString() ?? "" : "";
+        var cwd = ExtractCwd(input);
 
         var args = toolCall.TryGetProperty("args", out var a) && a.ValueKind == JsonValueKind.Object ? a : default;
 
@@ -150,9 +228,11 @@ public static class AntigravityHook
     /// Antigravity executes command hooks via sh on macOS/Linux and cmd.exe on Windows. Both exit 0 with empty stdout
     /// when PhoneBox is closed or unreachable so Antigravity fails open without logging a hook failure.
     /// </summary>
-    internal static string HookCommand(int port, bool windows) => windows
-        ? $"curl.exe -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{Endpoint} -H \"Content-Type: application/json\" --data-binary \"@-\" || exit /b 0"
-        : $"curl -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{Endpoint} -H \"Content-Type: application/json\" --data-binary \"@-\" || exit 0";
+    internal static string HookCommand(int port, bool windows) => HookCommand(port, windows, Endpoint);
+
+    internal static string HookCommand(int port, bool windows, string endpoint) => windows
+        ? $"curl.exe -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\" --data-binary \"@-\" || exit /b 0"
+        : $"curl -s --noproxy 127.0.0.1 --max-time 3600 -X POST http://127.0.0.1:{port}{endpoint} -H \"Content-Type: application/json\" --data-binary \"@-\" || exit 0";
 
     public static object Status() => Status(HooksPath);
 
@@ -171,18 +251,27 @@ public static class AntigravityHook
         catch { return false; }
     }
 
-    internal static bool IsOurs(JsonNode? hook) => ClaudeHook.IsOurs(hook, Endpoint);
+    internal static bool IsOurs(JsonNode? hook) =>
+        ClaudeHook.IsOurs(hook, Endpoint)
+        || ClaudeHook.IsOurs(hook, StopEndpoint)
+        || ClaudeHook.IsOurs(hook, ContinuedEndpoint);
 
     private static bool HasOurs(JsonObject root)
     {
         foreach (var (_, entry) in root)
         {
-            if (entry is not JsonObject hookSpec || hookSpec["PreToolUse"] is not JsonArray groups) continue;
-            foreach (var group in groups)
+            if (entry is not JsonObject hookSpec) continue;
+            foreach (var ev in new[] { "PreToolUse", "PostToolUse" })
             {
-                if (group is JsonObject g && g["hooks"] is JsonArray handlers && handlers.Any(IsOurs))
-                    return true;
+                if (hookSpec[ev] is not JsonArray groups) continue;
+                foreach (var group in groups)
+                {
+                    if (group is JsonObject g && g["hooks"] is JsonArray handlers && handlers.Any(IsOurs))
+                        return true;
+                }
             }
+            if (hookSpec["Stop"] is JsonArray stopHandlers && stopHandlers.Any(IsOurs))
+                return true;
         }
         return false;
     }
@@ -191,8 +280,9 @@ public static class AntigravityHook
         Configure(install, port, timeoutSec, HooksPath, OperatingSystem.IsWindows());
 
     /// <summary>
-    /// Installs or removes the PhoneBox PreToolUse hook entry (<see cref="HookKey"/>) in ~/.gemini/config/hooks.json,
-    /// preserving every other hook and writing a .phonebox.bak backup first. Returns an error message, or null on success.
+    /// Installs or removes the PhoneBox PreToolUse, PostToolUse, and Stop hook entry (<see cref="HookKey"/>) in
+    /// ~/.gemini/config/hooks.json, preserving every other hook and writing a .phonebox.bak backup first.
+    /// Returns an error message, or null on success.
     /// </summary>
     internal static string? Configure(bool install, int port, int timeoutSec, string path, bool windows)
     {
@@ -218,30 +308,44 @@ public static class AntigravityHook
             }
             else root = new JsonObject();
 
-            // Remove any existing PhoneBox hook entry (ours by key or any handler posting to our endpoint).
+            // Remove any existing PhoneBox hook entry (ours by key or any handler posting to our endpoints).
             root.Remove(HookKey);
             foreach (var key in root.Select(kv => kv.Key).ToList())
             {
-                if (root[key] is not JsonObject spec || spec["PreToolUse"] is not JsonArray groups) continue;
+                if (root[key] is not JsonObject spec) continue;
                 var removedFromSpec = false;
-                foreach (var group in groups.ToList())
+                foreach (var ev in new[] { "PreToolUse", "PostToolUse" })
                 {
-                    if (group is not JsonObject g || g["hooks"] is not JsonArray handlers) continue;
-                    var ours = handlers.Where(IsOurs).ToList();
-                    if (ours.Count == 0) continue;
-                    foreach (var h in ours) handlers.Remove(h);
-                    removedFromSpec = true;
-                    if (handlers.Count == 0) groups.Remove(group);
+                    if (spec[ev] is not JsonArray groups) continue;
+                    var removedFromEvent = false;
+                    foreach (var group in groups.ToList())
+                    {
+                        if (group is not JsonObject g || g["hooks"] is not JsonArray handlers) continue;
+                        var ours = handlers.Where(IsOurs).ToList();
+                        if (ours.Count == 0) continue;
+                        foreach (var h in ours) handlers.Remove(h);
+                        removedFromEvent = true;
+                        removedFromSpec = true;
+                        if (handlers.Count == 0) groups.Remove(group);
+                    }
+                    if (removedFromEvent && groups.Count == 0) spec.Remove(ev);
                 }
-                if (removedFromSpec)
+                if (spec["Stop"] is JsonArray stopHandlers)
                 {
-                    if (groups.Count == 0) spec.Remove("PreToolUse");
-                    if (spec.Count == 0) root.Remove(key);
+                    var ours = stopHandlers.Where(IsOurs).ToList();
+                    if (ours.Count > 0)
+                    {
+                        foreach (var h in ours) stopHandlers.Remove(h);
+                        removedFromSpec = true;
+                        if (stopHandlers.Count == 0) spec.Remove("Stop");
+                    }
                 }
+                if (removedFromSpec && spec.Count == 0) root.Remove(key);
             }
 
             if (install)
             {
+                var waitTimeout = Math.Clamp(timeoutSec, 10, 3600) + 15;
                 root[HookKey] = new JsonObject
                 {
                     ["PreToolUse"] = new JsonArray
@@ -254,11 +358,36 @@ public static class AntigravityHook
                                 new JsonObject
                                 {
                                     ["type"] = "command",
-                                    ["command"] = HookCommand(port, windows),
+                                    ["command"] = HookCommand(port, windows, Endpoint),
                                     // the phone's time to answer plus a margin, so Antigravity does not time out first
-                                    ["timeout"] = Math.Clamp(timeoutSec, 10, 3600) + 15,
+                                    ["timeout"] = waitTimeout,
                                 },
                             },
+                        },
+                    },
+                    ["PostToolUse"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["matcher"] = DefaultMatcher,
+                            ["hooks"] = new JsonArray
+                            {
+                                new JsonObject
+                                {
+                                    ["type"] = "command",
+                                    ["command"] = HookCommand(port, windows, ContinuedEndpoint),
+                                    ["timeout"] = 10,
+                                },
+                            },
+                        },
+                    },
+                    ["Stop"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["type"] = "command",
+                            ["command"] = HookCommand(port, windows, StopEndpoint),
+                            ["timeout"] = waitTimeout,
                         },
                     },
                 };

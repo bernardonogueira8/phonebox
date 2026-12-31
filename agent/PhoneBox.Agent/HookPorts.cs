@@ -65,7 +65,8 @@ internal static class HookPorts
             (port, only) => WorkBuddyHook.Configure(true, port, c.WorkBuddy.TimeoutSec, only), [WorkBuddyHook.ElicitationEndpoint]),
         new("Pi", () => new([.. PiHook.Targets().Select(t => t.Path)]), [PiHook.Endpoint],
             (port, only) => PiHook.ConfigureAll(true, port, c.Claude.TimeoutSec, only: only)),
-        new("Antigravity", () => new([AntigravityHook.HooksPath]), [AntigravityHook.Endpoint],
+        new("Antigravity", () => new([AntigravityHook.HooksPath]),
+            [AntigravityHook.Endpoint, AntigravityHook.ContinuedEndpoint, AntigravityHook.StopEndpoint],
             (port, _) => AntigravityHook.Configure(true, port, c.Claude.TimeoutSec)),
     ];
 

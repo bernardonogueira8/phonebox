@@ -1264,6 +1264,12 @@ public sealed class AntigravityConfig
     /// <summary>Show mutating and external Antigravity tool calls on the phone with Allow / Deny (needs the Antigravity
     /// PreToolUse hook in ~/.gemini/config/hooks.json; off by default).</summary>
     public bool PhoneApprovals { get; set; }
+    /// <summary>Show recent prompts, Antigravity's replies and step names on the phone (and include the last reply in
+    /// reply cards; off by default).</summary>
+    public bool ShareConversation { get; set; }
+    /// <summary>Reply from the phone when Antigravity finishes a turn (requires the Antigravity hook in
+    /// ~/.gemini/config/hooks.json; off by default).</summary>
+    public bool ReplyOnStop { get; set; }
 }
 
 public sealed class ZcodeConfig

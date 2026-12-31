@@ -2091,6 +2091,9 @@ app.ForPhone("a session's conversation (off by default)").MapGet("/api/work/conv
     // DSH keeps the chat in the session log the monitor already found, so it needs no home lookup.
     if (id.StartsWith("dsh:", StringComparison.Ordinal))
         return Results.Json(DshTranscript.ForEndpoint(cfg, sessions, id));
+    // an Antigravity session: its own transcript and its own switch (Settings › General › Antigravity)
+    if (id.StartsWith("antigravity:", StringComparison.Ordinal))
+        return Results.Json(AntigravityTranscript.ForPhone(cfg.Get().Antigravity.Sessions && cfg.Get().Antigravity.ShareConversation, sessions.Snapshot(), id));
     // a Kiro session: its own log and its own switch (Settings › Kiro › "Show the conversation on the phone")
     if (id.StartsWith("kiro:", StringComparison.Ordinal))
         return Results.Json(KiroTranscript.ForPhone(cfg.Get().Kiro.ShareConversation, sessions.Snapshot(), id, sessions.KiroSessionDir));
@@ -2212,6 +2215,24 @@ app.MapPost(AntigravityHook.Endpoint, async (HttpRequest req, ConfigStore cfg, A
     catch (JsonException) { return Results.Text(""); }
     var output = await AntigravityHook.HandleAsync(input, cfg, approvals, sessions, req.HttpContext.RequestAborted);
     return output is null ? Results.Text("") : Results.Json(output);
+});
+app.MapPost(AntigravityHook.StopEndpoint, async (HttpRequest req, ConfigStore cfg, ApprovalStore approvals, SessionMonitor sessions) =>
+{
+    JsonElement input;
+    try { using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: req.HttpContext.RequestAborted); input = doc.RootElement.Clone(); }
+    catch (JsonException) { return Results.Text(""); }
+    var output = await AntigravityHook.HandleStopAsync(input, cfg, approvals, sessions, req.HttpContext.RequestAborted);
+    return output is null ? Results.Text("") : Results.Json(output);
+});
+app.MapPost(AntigravityHook.ContinuedEndpoint, async (HttpRequest req, ApprovalStore approvals) =>
+{
+    try
+    {
+        using var doc = await JsonDocument.ParseAsync(req.Body, cancellationToken: req.HttpContext.RequestAborted);
+        AntigravityHook.Continued(doc.RootElement, approvals);
+    }
+    catch (JsonException) { }
+    return Results.Text("");
 });
 app.MapGet("/api/antigravity/hook", () => Results.Json(AntigravityHook.Status()));
 app.MapPost("/api/antigravity/hook", (ConfigStore cfg) => AntigravityHook.Configure(true, Port, cfg.Get().Claude.TimeoutSec) is { } err ? Results.BadRequest(new { error = err }) : Results.Ok());

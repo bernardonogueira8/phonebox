@@ -313,4 +313,225 @@ public sealed class AntigravityHookTests : IDisposable
         Assert.Equal(original, File.ReadAllText(path));
         Assert.False(File.Exists(path + ".phonebox.bak"));
     }
+
+    [Fact]
+    public void InstallWritesPreToolUsePostToolUseAndDirectStopArrayAndCleansAll()
+    {
+        var path = Path.Combine(_dir, "hooks-all.json");
+        const string original = """
+            {
+              "other": {
+                "Stop": [{"type": "command", "command": "echo other"}]
+              }
+            }
+            """;
+        File.WriteAllText(path, original);
+
+        Assert.Null(AntigravityHook.Configure(true, 8765, 90, path, windows: false));
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var ours = root[AntigravityHook.HookKey]!.AsObject();
+
+        // PreToolUse matcher group
+        var preGroup = ours["PreToolUse"]![0]!.AsObject();
+        Assert.Equal(AntigravityHook.DefaultMatcher, preGroup["matcher"]!.GetValue<string>());
+        Assert.Contains("/api/hooks/antigravity/permission", preGroup["hooks"]![0]!["command"]!.GetValue<string>());
+        Assert.Equal(105, preGroup["hooks"]![0]!["timeout"]!.GetValue<int>());
+
+        // PostToolUse matcher group
+        var postGroup = ours["PostToolUse"]![0]!.AsObject();
+        Assert.Equal(AntigravityHook.DefaultMatcher, postGroup["matcher"]!.GetValue<string>());
+        Assert.Contains("/api/hooks/antigravity/continued", postGroup["hooks"]![0]!["command"]!.GetValue<string>());
+        Assert.Equal(10, postGroup["hooks"]![0]!["timeout"]!.GetValue<int>());
+
+        // Stop is a direct handler array (no matcher wrapper)
+        var stopHandler = ours["Stop"]![0]!.AsObject();
+        Assert.Null(stopHandler["matcher"]);
+        Assert.Null(stopHandler["hooks"]);
+        Assert.Equal("command", stopHandler["type"]!.GetValue<string>());
+        Assert.Contains("/api/hooks/antigravity/stop", stopHandler["command"]!.GetValue<string>());
+        Assert.Equal(105, stopHandler["timeout"]!.GetValue<int>());
+
+        // Add a stray Stop handler under another key pointing to our StopEndpoint; Configure(false) should clean both.
+        root["other"]!["Stop"]!.AsArray().Add(new JsonObject
+        {
+            ["type"] = "command",
+            ["command"] = "curl -s http://127.0.0.1:8765/api/hooks/antigravity/stop",
+        });
+        File.WriteAllText(path, root.ToJsonString());
+
+        Assert.Null(AntigravityHook.Configure(false, 8765, 90, path, windows: false));
+        Assert.False(AntigravityHook.Installed(path));
+        var after = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.Null(after[AntigravityHook.HookKey]);
+        Assert.Single(after["other"]!["Stop"]!.AsArray());
+        Assert.Equal("echo other", after["other"]!["Stop"]![0]!["command"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void InstalledDetectsDirectStopOrContinuedHandlerUnderCustomKey()
+    {
+        var path = Path.Combine(_dir, "hooks-custom.json");
+        File.WriteAllText(path, """{"custom":{"Stop":[{"type":"command","command":"curl http://127.0.0.1:8765/api/hooks/antigravity/stop"}]}}""");
+        Assert.True(AntigravityHook.Installed(path));
+        Assert.Null(AntigravityHook.Configure(false, 8765, 90, path, windows: false));
+        Assert.False(AntigravityHook.Installed(path));
+        Assert.Empty(JsonNode.Parse(File.ReadAllText(path))!.AsObject());
+
+        File.WriteAllText(path, """{"custom":{"PostToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"curl http://127.0.0.1:8765/api/hooks/antigravity/continued"}]}]}}""");
+        Assert.True(AntigravityHook.Installed(path));
+    }
+
+    // ---------------------------------------------------------------- Reply-on-Stop & PostToolUse withdrawal
+
+    private const string CapturedStop = """
+        {
+          "hookEventName": "Stop",
+          "conversationId": "stop-conv-0001",
+          "cwd": "/home/dev/demo-project",
+          "fullyIdle": true,
+          "terminationReason": "NO_TOOL_CALL"
+        }
+        """;
+
+    private string WriteStopTranscript(string convId, string reply)
+    {
+        var path = Path.Combine(_dir, ".gemini", "antigravity", "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(new { type = "PLANNER_RESPONSE", content = reply }) + "\n");
+        return path;
+    }
+
+    [Fact]
+    public async Task StopHookContinueReturnsDecisionAndReason()
+    {
+        var cfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":true,"shareConversation":false}}""");
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        WriteStopTranscript("stop-conv-0001", "SECRET REPLY MUST NOT SHOW");
+
+        var pending = AntigravityHook.HandleStopAsync(Json(CapturedStop), cfg, approvals, new SessionMonitor(NullLogger<SessionMonitor>.Instance), CancellationToken.None, _dir);
+        var card = Assert.Single(approvals.Snapshot(), a => a.Source == "Antigravity");
+        Assert.Equal("demo-project", card.Project);
+        Assert.Equal(AntigravityHook.ReplyTitle, card.Tool);
+        Assert.Equal("question", card.Kind);
+        Assert.True(card.Custom);
+        Assert.True(card.Reply);
+        Assert.DoesNotContain("SECRET REPLY", card.Detail);
+        Assert.Contains("Antigravity finished its turn", card.Detail);
+
+        Assert.True(approvals.Decide(card.Id, "answer", "Run the linter next"));
+        Assert.Equal("""{"decision":"continue","reason":"Run the linter next"}""", JsonSerializer.Serialize(await pending));
+    }
+
+    [Fact]
+    public async Task StopHookIncludesLastReplyWhenShareConversationIsOn()
+    {
+        var cfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":true,"shareConversation":true,"shareSessionTitles":true}}""");
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        var sessions = new SessionMonitor(NullLogger<SessionMonitor>.Instance, cfg)
+        {
+            Sessions = [new AgentSession("antigravity:stop-conv-0001", "antigravity", "antigravity-stop", "MyProj", "idle", null, 0, 0, Title: "Fix tests")],
+        };
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        WriteStopTranscript("stop-conv-0001", "All unit tests pass.");
+
+        var pending = AntigravityHook.HandleStopAsync(Json(CapturedStop), cfg, approvals, sessions, CancellationToken.None, _dir);
+        var card = Assert.Single(approvals.Snapshot(), a => a.Source == "Antigravity");
+        Assert.Equal("Fix tests", card.Project);
+        Assert.Equal("MyProj", card.UntitledProject);
+        Assert.Equal("All unit tests pass.", card.Detail);
+
+        // /api/approvals/waiting must never leak a conversation-derived title even when cwd is empty or a drive root.
+        var waitingJson = JsonSerializer.Serialize(ApprovalApi.Waiting([card with { Cwd = "" }]));
+        Assert.DoesNotContain("Fix tests", waitingJson);
+        Assert.Contains("MyProj", waitingJson);
+        var noUntitledJson = JsonSerializer.Serialize(ApprovalApi.Waiting([card with { Cwd = "C:\\", UntitledProject = null }]));
+        Assert.DoesNotContain("Fix tests", noUntitledJson);
+
+        Assert.True(approvals.Decide(card.Id, "skip"));
+        Assert.Null(await pending);
+    }
+
+    [Fact]
+    public async Task StopHookWithdrawsStaleNonReplyCardsBeforeAsking()
+    {
+        var cfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":true}}""");
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        var stale = new Approval("stale-1", "Antigravity", "stop-conv-0001", "demo-project", "/home/dev/demo-project",
+            "Run a command", "ls", null, 0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30_000, "permission");
+        var staleTask = approvals.AskAsync(stale, CancellationToken.None);
+
+        using var cts = new CancellationTokenSource();
+        var stopTask = AntigravityHook.HandleStopAsync(Json(CapturedStop), cfg, approvals, new SessionMonitor(NullLogger<SessionMonitor>.Instance), cts.Token, _dir);
+        Assert.Null(await staleTask);
+        Assert.Equal(AntigravityHook.ReplyTitle, Assert.Single(approvals.Snapshot(), a => a.Source == "Antigravity").Tool);
+        cts.Cancel();
+        Assert.Null(await stopTask);
+    }
+
+    [Theory]
+    [InlineData("""{"hookEventName":"Stop","conversationId":"c1","fullyIdle":false,"terminationReason":"NO_TOOL_CALL"}""")]
+    [InlineData("""{"hookEventName":"Stop","conversationId":"c1","terminationReason":"NO_TOOL_CALL"}""")]
+    [InlineData("""{"hookEventName":"Stop","conversationId":"c1","fullyIdle":true,"terminationReason":"CANCELLED"}""")]
+    [InlineData("""{"hookEventName":"Stop","conversationId":"","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}""")]
+    [InlineData("""{"hookEventName":"PreToolUse","conversationId":"c1","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}""")]
+    public async Task StopHookFailsOpenOnInvalidOrBusyPayload(string payload)
+    {
+        var cfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":true}}""");
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        Assert.Null(await AntigravityHook.HandleStopAsync(Json(payload), cfg, approvals, new SessionMonitor(NullLogger<SessionMonitor>.Instance), CancellationToken.None, _dir));
+        Assert.Empty(approvals.Snapshot());
+    }
+
+    [Fact]
+    public async Task StopHookOffAndCancelledReturnNull()
+    {
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        var offCfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":false}}""");
+        Assert.Null(await AntigravityHook.HandleStopAsync(Json(CapturedStop), offCfg, approvals, new SessionMonitor(NullLogger<SessionMonitor>.Instance), CancellationToken.None, _dir));
+        Assert.Empty(approvals.Snapshot());
+
+        var onCfg = Config("""{"claude":{"timeoutSec":30,"onlyWhenAway":false},"antigravity":{"replyOnStop":true}}""");
+        using var cts = new CancellationTokenSource();
+        var pending = AntigravityHook.HandleStopAsync(Json(CapturedStop), onCfg, approvals, new SessionMonitor(NullLogger<SessionMonitor>.Instance), cts.Token, _dir);
+        Assert.Single(approvals.Snapshot(), a => a.Source == "Antigravity");
+        cts.Cancel();
+        Assert.Null(await pending);
+    }
+
+    [Fact]
+    public async Task ContinuedOnPostToolUseWithdrawsPermissionsButKeepsReplyCard()
+    {
+        using var push = new PushStore(NullLogger<PushStore>.Instance, Path.Combine(_dir, "push.json"));
+        var approvals = new ApprovalStore(push, NullLogger<ApprovalStore>.Instance);
+        Interlocked.Exchange(ref ApprovalStore.PhoneLastSeen, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var exp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 30_000;
+
+        var permTask = approvals.AskAsync(new Approval("perm-1", "Antigravity", "conv-1", "proj", "/proj", "Run a command", "ls", null, 0, exp, "permission"), CancellationToken.None);
+        var replyTask = approvals.AskAsync(new Approval("reply-1", "Antigravity", "conv-1", "proj", "/proj", AntigravityHook.ReplyTitle, "Finished", null, 0, exp, "question", Custom: true, Reply: true), CancellationToken.None);
+
+        // Non-PostToolUse ignored.
+        Assert.Equal(0, AntigravityHook.Continued(Json("""{"hookEventName":"PreToolUse","conversationId":"conv-1"}"""), approvals));
+        Assert.Equal(2, approvals.Snapshot().Count);
+
+        // PostToolUse withdraws permission card only, keeps reply card.
+        Assert.Equal(1, AntigravityHook.Continued(Json("""{"hookEventName":"PostToolUse","conversationId":"conv-1"}"""), approvals));
+        Assert.Null(await permTask);
+        var remaining = Assert.Single(approvals.Snapshot());
+        Assert.Equal("reply-1", remaining.Id);
+
+        Assert.True(approvals.Decide("reply-1", "skip"));
+        Assert.Null(await replyTask);
+    }
 }
